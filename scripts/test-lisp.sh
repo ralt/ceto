@@ -3,5 +3,5 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export XDG_CACHE_HOME="${CETO_LISP_CACHE:-/tmp/ceto-lisp-cache}"
-sbcl --noinform --disable-debugger --script tests/run.lisp "$@"
+sbcl --noinform --no-sysinit --no-userinit --disable-debugger --script tests/run.lisp "$@"
 exec python3 tests/crash.py

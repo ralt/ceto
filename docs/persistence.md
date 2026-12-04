@@ -7,7 +7,8 @@ for REPL inspection. No NBD requests or Ceph writes reach this library yet.
 Ironclad provides CRC32 and OS random bytes. Lisp-binary declares the binary
 layouts, using its Flexi-Streams dependency for bounded in-memory streams. FiveAM provides
 the test suite, assertions, expected-condition checks and fixtures; it is a
-development dependency. Quicklisp loads them for the local harness. Ceto owns the
+development dependency. Qlot installs the frozen project-local Quicklisp environment;
+the harness loads installed systems through ASDF. Ceto owns the
 record schema, persistence ordering and recovery checks, while SBCL supplies
 threads and filesystem operations. See the [README](../README.md#run-the-persistence-tests)
 for setup and REPL commands.

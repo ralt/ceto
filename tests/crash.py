@@ -17,7 +17,7 @@ REPORT = {"kind": "process-SIGKILL", "passed": False, "cases": []}
 
 
 def command(mode, directory, point):
-    return ["sbcl", "--noinform", "--disable-debugger", "--script",
+    return ["sbcl", "--noinform", "--no-sysinit", "--no-userinit", "--disable-debugger", "--script",
             "tests/crash-worker.lisp", mode, str(directory) + "/", point]
 
 

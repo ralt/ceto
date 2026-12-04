@@ -34,30 +34,52 @@ ZeroFS against the same durability requirements.
 
 ## Run the persistence tests
 
-Requires Linux, SBCL (tested with 2.5.2), Quicklisp and Python 3. The script loads
-Ironclad and lisp-binary for the library and FiveAM for tests through Quicklisp.
-Missing libraries may be downloaded. Docker and a kernel NBD device are not needed.
+Requires Linux, SBCL (tested with 2.5.2), Python 3, curl, tar and sha256sum.
+Dependencies are installed project-locally with Qlot; no global Quicklisp install
+is needed. Docker and a kernel NBD device are not needed.
 
 ```sh
+./scripts/deps.sh install
 ./scripts/test-lisp.sh
 ```
 
 This runs seeded byte-model, corruption, capacity and ownership tests, followed
 by separate-process SIGKILL tests at persistence boundaries. Fixtures and reports
 are retained under `artifacts/persistence/` and `artifacts/crash/`, including
-failed runs. The ASDF registry is isolated to this checkout and caches default to
-`/tmp/ceto-lisp-cache` (override with `CETO_LISP_CACHE`).
-Quicklisp defaults to `~/quicklisp/setup.lisp`; set `CETO_QUICKLISP_SETUP` for
-another installation. The tested distribution is Quicklisp `2024-10-12`, with
-Ironclad 0.61, lisp-binary 1, Flexi-Streams 1.0.20 and FiveAM 1.4.3. Dependency
-versions are not locked yet. FiveAM is only a test dependency, so loading the
-service library does not load it.
+failed runs. Compilation caches default to `/tmp/ceto-lisp-cache` (override with
+`CETO_LISP_CACHE`). Tests use the installed `.qlot/` environment through ASDF;
+they do not install or update dependencies. FiveAM is only a test dependency.
 
-With Quicklisp loaded, run tests from a REPL at the repository root:
+`scripts/deps.sh` bootstraps checksum-pinned Qlot 1.8.4 under ignored
+`artifacts/.tools/`; its bundled Quicklisp client is version `2021-02-13`.
+`qlfile` selects the Quicklisp `2024-10-12` distribution, and the committed
+`qlfile.lock` freezes that complete distribution, including transitive libraries.
+Installed libraries live in ignored `.qlot/`. Your global Quicklisp is untouched.
+
+For a full snapshot update, change the date in `qlfile`, then run:
+
+```sh
+./scripts/deps.sh update
+./scripts/test-lisp.sh
+git diff -- qlfile qlfile.lock
+```
+
+Qlot also supports per-library overrides in `qlfile`, such as
+`ql ironclad :latest`, followed by `./scripts/deps.sh update ironclad`.
+Review and commit updates after the Ceto suite passes. SBCL and system libraries
+are outside this Lisp dependency lock.
+
+Start a project-local REPL:
+
+```sh
+./scripts/deps.sh exec sbcl --no-sysinit --no-userinit
+```
+
+Then, from the repository root:
 
 ```lisp
 (asdf:load-asd (truename "ceto.asd"))
-(ql:quickload :ceto/tests)
+(asdf:load-system :ceto/tests)
 (asdf:test-system :ceto)
 (fiveam:run! 'ceto/tests::geometry) ; or any named test, with fresh retained fixtures
 ```

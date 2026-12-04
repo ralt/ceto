@@ -5,7 +5,7 @@ Local runs on 2026-12-04.
 ## Persistence library
 
 Command: `./scripts/test-lisp.sh`, Debian SBCL 2.5.2, Python 3, Linux local
-filesystem, Quicklisp distribution `2024-10-12`: Ironclad 0.61, lisp-binary 1,
+filesystem, project-local Qlot environment locked to Quicklisp `2024-10-12`: Ironclad 0.61, lisp-binary 1,
 Flexi-Streams 1.0.20 and FiveAM 1.4.3.
 No running containers. ASDF declares the codecs as runtime dependencies and FiveAM
 only for `ceto/tests`.
@@ -83,8 +83,8 @@ only for `ceto/tests`.
 
 Final run fixtures:
 
-- `artifacts/persistence/2B85A7B30A4E090CA43CA10CAD12F727/`
-- `artifacts/crash/159f737756184892a1d752a6569e5eb2/report.json`
+- `artifacts/persistence/5E5C6AD75F52BB24CE961F3B46288CC6/`
+- `artifacts/crash/0ec3ded8b2f34c68ae11b8598839f452/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash

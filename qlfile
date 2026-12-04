@@ -1,0 +1,3 @@
+# Start from the distribution used to validate the persistence foundation.
+# Change this date deliberately, then run scripts/deps.sh update and the tests.
+ql :all 2024-10-12

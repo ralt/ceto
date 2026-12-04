@@ -18,6 +18,10 @@ actual evidence.
   in-memory codec streams. Keep test dependencies out of runtime dependencies.
 - Use package-local nicknames in Lisp code: `bin` for lisp-binary, `ic` for
   Ironclad and `fs` for Flexi-Streams. Keep dependency names explicit in ASDF.
+- Use Qlot with the committed `qlfile` and `qlfile.lock`. Install/update through
+  `scripts/deps.sh`; tests use the project-local `.qlot/` environment. Do not
+  modify the user's global Quicklisp or add tests for Qlot itself.
+- SBCL's bundled `sb-bsd-sockets` is approved for the native Unix-socket NBD layer.
 - Match LOCAL-DISK durability. Flush to the local journal; upload asynchronously.
 - Do not build Ceto-to-Ceto journal replication. Redundancy and disk-loss
   recovery belong to the consumer, initially Ceph.
