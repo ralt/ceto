@@ -247,6 +247,25 @@ ignored local `artifacts/evaluation/sbcl-20261204/`. Final NBD run:
 status check was corrected; successful fixtures were removed. The emulators
 were stopped afterward without deleting their volumes.
 
+## ZS3 reuse evaluation
+
+An isolated [SDK evaluation](storage-sdks.md) pins ZS3 at
+`afa0ad9f0f3d16facb07ae00a7f2271ba4a9f073`. It reproduces short reads returned
+with a zero-filled remainder, closed returned streams, uncapped Content-Length
+allocation requests and default TLS verification being disabled. A local
+67-line addition/12-line removal patch passes exact/bounded reads, conditional
+PUTs with one winner among eight concurrent creates, TLS trust/hostname checks,
+timeouts and path-style endpoints. Response limits include PUT error bodies.
+
+All 41 captured signatures match the independent botocore S3SigV4Auth reference.
+Faults verify lost replies after commit and why default retries are unsuitable
+for ambiguous conditional publication. This does not exercise a live cloud or
+Ceto's provider adapter. ZS3 remains evaluation-only; application dependencies
+and lock are unchanged. Final receipts:
+`artifacts/evaluation/zs3-20261204/runs/c033d795ac4042ae8da90acaac9b64c6/`.
+The [harness](../evaluations/zs3/README.md) describes reproduction and exact-fixture
+cleanup. Earlier failed fixtures are retained.
+
 ## Existing implementation comparison
 
 The [alternatives comparison](alternatives.md) reviews pinned s3backer, GlideFS

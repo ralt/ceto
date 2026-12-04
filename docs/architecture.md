@@ -5,7 +5,8 @@
 Ceto is a general-purpose object-storage-backed block volume with a local SSD
 write-back tier. Size SSDs for hot data and pending uploads; keep bulk capacity
 in object storage. A Common Lisp service on SBCL will expose NBD volumes with
-provider-neutral adapters for S3 and Azure Blob.
+provider-neutral adapters for Amazon S3, Azure Blob Storage and Google Cloud
+Storage (GCS).
 
 ```text
 Block-device consumer -> Linux NBD -> Ceto
@@ -84,7 +85,7 @@ operational policies without restarting. Its native compiler, specialized arrays
 type declarations and profiling tools also let measured hot paths be optimized
 within the same dynamic system. Implement a limited native NBD server so Ceto
 owns request scheduling and bounded queues. The tradeoffs are owning protocol
-conformance and S3/Azure adapters, and measuring GC latency under load. Journal
+conformance and cloud-provider adapters, and measuring GC latency under load. Journal
 formats and durability rules remain explicit, versioned contracts.
 
 A sparse-file Ceph lab exists. Separate SBCL/NBD and object-storage prototypes

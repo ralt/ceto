@@ -21,6 +21,9 @@ actual evidence.
 - Use Qlot with the committed `qlfile` and `qlfile.lock`. Install/update through
   `scripts/deps.sh`; tests use the project-local `.qlot/` environment. Do not
   modify the user's global Quicklisp or add tests for Qlot itself.
+- Drakma is approved for the cloud adapters. ZS3 is approved for an isolated
+  evaluation only; ask before adding it as a Ceto runtime dependency. Target
+  Amazon S3, Azure Blob Storage and Google Cloud Storage (GCS).
 - SBCL's bundled `sb-bsd-sockets` is approved for the native Unix-socket NBD layer.
 - Match LOCAL-DISK durability. Flush to the local journal; upload asynchronously.
 - Do not build Ceto-to-Ceto journal replication. Redundancy and disk-loss

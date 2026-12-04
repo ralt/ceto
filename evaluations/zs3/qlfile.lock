@@ -1,0 +1,8 @@
+("quicklisp" .
+ (:class qlot/source/dist:source-dist
+  :initargs (:distribution "https://beta.quicklisp.org/dist/quicklisp.txt" :%version "2024-10-12")
+  :version "2024-10-12"))
+("zs3" .
+ (:class qlot/source/github:source-github
+  :initargs (:repos "xach/zs3" :ref "afa0ad9f0f3d16facb07ae00a7f2271ba4a9f073" :branch nil :tag nil)
+  :version "github-afa0ad9f0f3d16facb07ae00a7f2271ba4a9f073"))

@@ -1,0 +1,197 @@
+--- a/package.lisp
++++ b/package.lisp
+@@ -109,7 +109,9 @@
+            #:put-tagging
+            #:delete-tagging)
+   ;; Misc.
+-  (:export #:*use-ssl*
++  (:export #:*path-style* #:*ssl-verify* #:*ssl-ca-file*
++           #:*connection-timeout* #:*maximum-response-size*
++           #:*use-ssl*
+            #:*use-keep-alive*
+            #:*keep-alive-stream*
+            #:with-keep-alive
+--- a/request.lisp
++++ b/request.lisp
+@@ -32,6 +32,10 @@
+ (defvar *s3-endpoint* "s3.amazonaws.com")
+ (defvar *s3-region* "us-east-1")
+ (defvar *use-ssl* nil)
++(defvar *path-style* nil)
++(defvar *ssl-verify* :required)
++(defvar *ssl-ca-file* nil)
++(defvar *connection-timeout* 20)
+ (defvar *use-content-md5* t)
+ (defvar *signed-payload* nil
+   "When true, compute the SHA256 hash for the body of all requests
+@@ -257,8 +261,9 @@
+       (with-output-to-string (stream)
+         (write-char #\/ stream)
+         (when (and (bucket request)
+-                   (string= (endpoint request)
+-                            (region-endpoint (region request))))
++                   (or *path-style*
++                       (string= (endpoint request)
++                                (region-endpoint (region request)))))
+           (write-string (url-encode (name (bucket request))) stream)
+           (write-char #\/ stream))
+         (when (key request)
+@@ -430,6 +435,9 @@
+     (let ((continuation
+            (drakma:http-request (url request)
+                                 :redirect nil
++                                :verify *ssl-verify*
++                                :ca-file *ssl-ca-file*
++                                :connection-timeout *connection-timeout*
+                                 :want-stream want-stream
+                                 :stream stream
+                                 :keep-alive *use-keep-alive*
+--- a/response.lisp
++++ b/response.lisp
+@@ -107,6 +107,7 @@
+ 
+ (defun request-response (request &key
+                          body-stream
++                         handoff-stream
+                          keep-stream
+                          (handler 'specialize-response))
+   (setf (endpoint request) (redirected-endpoint (endpoint request)
+@@ -124,7 +125,12 @@
+                           :http-code code
+                           :http-phrase phrase
+                           :http-headers headers)))
+-      (if (and keep-stream (not must-close))
++      (if handoff-stream
++          (progn
++            (when (eq *keep-alive-stream* stream) (setf *keep-alive-stream* nil))
++            (handler-case (funcall handler response)
++              (error (condition) (ignore-errors (close stream)) (error condition))))
++          (if (and keep-stream (not must-close))
+           (progn
+             (when *use-keep-alive*
+               (unless (eq *keep-alive-stream* stream)
+@@ -134,7 +140,7 @@
+           (with-open-stream (stream stream)
+             (declare (ignorable stream))
+             (setq *keep-alive-stream* nil)
+-            (funcall handler response))))))
++            (funcall handler response)))))))
+ 
+ (defvar *backoff* (cons 3 100)
+   "Used as the default value of :BACKOFF when submitting a request.
+@@ -143,7 +149,7 @@
+    the second time. Each subsequent attempt will double that time.")
+ 
+ (defun submit-request (request
+-                       &key body-stream
++                       &key body-stream handoff-stream
+                          (keep-stream *use-keep-alive*)
+                          (handler 'specialize-response))
+   ;; The original endpoint has to be stashed so it can be updated as
+@@ -158,6 +164,7 @@
+           (let ((response (request-response request
+                                             :keep-stream keep-stream
+                                             :body-stream body-stream
++                                            :handoff-stream handoff-stream
+                                             :handler handler)))
+             (maybe-signal-error response)
+             (setf (request response) request)
+--- a/interface.lisp
++++ b/interface.lisp
+@@ -204,17 +204,48 @@
+     (setf (body response) (probe-file file))
+     response))
+ 
++(defvar *maximum-response-size* nil)
++
++(defun checked-response-length (response)
++  (let ((size (if (= (http-code response) 204) 0 (content-length response))))
++    (unless (and (<= 0 size)
++                 (or (null *maximum-response-size*) (<= size *maximum-response-size*)))
++      (error "S3 response exceeds configured buffer limit"))
++    size))
++
++(defun read-response-octets (response)
++  (let* ((size (checked-response-length response))
++         (buffer (make-octet-vector size)) (input (body response)) (position 0))
++    (loop while (< position size) do
++      (let ((next (read-sequence buffer input :start position)))
++        (when (= next position) (error 'end-of-file :stream input))
++        (setf position next)))
++    buffer))
++
++(defmethod send :around ((request request) &key want-stream stream)
++  ;; Optional cap applies before XML/error buffering as well as successful GETs.
++  ;; Unknown-length responses fail closed when a cap is configured.
++  (if (null *maximum-response-size*)
++      (call-next-method)
++      (multiple-value-bind (input code headers uri response-stream must-close phrase)
++          (call-next-method request :want-stream t :stream stream)
++        (handler-case
++            (let ((response (make-instance 'response :body input :http-code code :http-headers headers)))
++              (checked-response-length response)
++              (values (if want-stream input (read-response-octets response))
++                      code headers uri response-stream must-close phrase))
++          (error (condition)
++            (ignore-errors (close response-stream))
++            (error condition))))))
++
+ (defun vector-writer-handler (response)
+   (check-request-success response)
+-  (let ((buffer (make-octet-vector (content-length response))))
+-    (setf (body response)
+-          (let ((input (body response)))
+-            (read-sequence buffer input)
+-            buffer))
+-    response))
++  (setf (body response) (read-response-octets response))
++  response)
+ 
+ (defun stream-identity-handler (response)
+   (check-request-success response)
++  (checked-response-length response)
+   response)
+ 
+ (defun make-string-writer-handler (external-format)
+@@ -288,6 +319,7 @@
+                                             :keep-stream (or (eql output :stream)
+                                                              *use-keep-alive*)
+                                             :body-stream t
++                                            :handoff-stream (eql output :stream)
+                                             :handler handler)))
+               (values (body response) (http-headers response)))
+           (precondition-failed (c)
+@@ -360,6 +392,7 @@
+                   tagging)))
+ 
+ (defun put-object (object bucket key &key
++                                       when-etag-matches unless-etag-matches
+                                        access-policy
+                                        public
+                                        metadata
+@@ -399,6 +432,8 @@
+                                               (cons "tagging" (format-tagging-header tagging)))))
+                                    :extra-http-headers
+                                    (parameters-alist
++                                    :if-match when-etag-matches
++                                    :if-none-match unless-etag-matches
+                                     :cache-control cache-control
+                                     :content-encoding content-encoding
+                                     :content-disposition content-disposition
+@@ -410,6 +445,7 @@
+ 
+ 
+ (defun put-vector (vector bucket key &key
++                   when-etag-matches unless-etag-matches
+                    start end
+                    access-policy
+                    public
+@@ -426,6 +462,8 @@
+   (when (or start end)
+     (setf vector (subseq vector (or start 0) end)))
+   (put-object vector bucket key
++              :when-etag-matches when-etag-matches
++              :unless-etag-matches unless-etag-matches
+               :access-policy access-policy
+               :public public
+               :metadata metadata

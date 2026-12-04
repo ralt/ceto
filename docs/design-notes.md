@@ -105,15 +105,16 @@ and read buffers have budgets independent of volume and journal capacity. See
 
 ## Object representation and upload
 
-Define a common Lisp interface with S3 and Azure Blob adapters, plus local test
-backends. Required primitives include immutable create, read/range-read, opaque
+Define a common Lisp interface with Amazon S3, Azure Blob Storage and Google
+Cloud Storage adapters, plus local test backends. Required primitives include immutable create, read/range-read, opaque
 version tokens, atomic conditional publication and deletion. Native HTTP and
 crypto probes passed with Drakma and Ironclad; dependency versions and the
 production credential chain still need to be pinned and implemented. Check each
 concrete provider's visibility and atomicity.
 Do not emulate compare-and-swap with HEAD followed by unconditional PUT. Reject
 unsupported capabilities or explicitly choose another metadata authority.
-An ETag is not a portable content checksum.
+An ETag is not a portable content checksum. The [SDK evaluation](storage-sdks.md)
+records ZS3 reuse, the tested local patch and remaining adapter requirements.
 
 Pack small changes into immutable remote log segments. Compact them into larger
 disk chunks with immutable manifests/index pages. Publish an authoritative head
