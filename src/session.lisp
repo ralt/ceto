@@ -156,3 +156,22 @@ after session close, but always uses its captured immutable backing generation."
   (sb-thread:with-mutex ((volume-session-mutex session))
     (setf (volume-session-active session) nil)
     (close-journal (volume-session-journal session))))
+
+(defun set-session-limits (session &key journal-budget index-entry-limit)
+  "Change independent capacity limits under the session and journal locks.
+Never shrink below occupied space. Notify admission workers separately after
+changing policy; increasing disk capacity never increases the RAM index limit."
+  (sb-thread:with-mutex ((volume-session-mutex session))
+    (require-active-session session)
+    (let ((journal (volume-session-journal session)) (overlay (volume-session-overlay session)))
+      (sb-thread:with-mutex ((journal-mutex journal))
+        (when (and journal-budget
+                   (not (typep journal-budget `(integer ,(journal-used journal) 18446744073709551615))))
+          (fail 'capacity-exhausted "Journal limit is below occupied space or invalid"))
+        (when (and index-entry-limit
+                   (not (and (integerp index-entry-limit)
+                             (>= index-entry-limit (max 1 (hash-table-count (overlay-sectors overlay)))))))
+          (fail 'capacity-exhausted "Index limit is below occupied space or invalid"))
+        (when journal-budget (setf (journal-budget journal) journal-budget))
+        (when index-entry-limit (setf (overlay-entry-limit overlay) index-entry-limit)))))
+  session)

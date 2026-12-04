@@ -89,12 +89,15 @@ formats and durability rules remain explicit, versioned contracts.
 
 A sparse-file Ceph lab exists. Separate SBCL/NBD and object-storage prototypes
 passed [feasibility checks](validation.md#sbcl-service-evaluation); the Ceto
-volume service is not implemented. A [persistence library](persistence.md) now
+object-backed volume service is not implemented. A
+[persistence library](persistence.md) now
 implements identity files, local locking, bounded journal append and flush/replay,
 plus a coherent local read overlay with seeded byte-model and process-kill tests.
 Remote marker tests use an
 in-memory backend. Same-host dirty-session recovery is tested separately;
-distributed ownership, cloud adapters and NBD remain unfinished.
+a [native Unix-socket NBD server](nbd.md) connects READ, WRITE and FLUSH to that
+session API with bounded queues and separate admission/read workers. Distributed
+ownership, cloud adapters, kernel NBD and Ceph integration remain unfinished.
 Existing results do not prove machine-loss safety.
 
 [Protocol details](design-notes.md) · [Validation evidence](validation.md) ·

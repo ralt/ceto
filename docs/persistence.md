@@ -1,8 +1,10 @@
 # Persistence foundation
 
-The `ceto` ASDF system is a Common Lisp library on Linux/SBCL. It is not yet a
-volume service. Run `./scripts/test-lisp.sh` locally; load `ceto.asd` through ASDF
-for REPL inspection. No NBD requests or Ceph writes reach this library yet.
+The `ceto` ASDF system is a Common Lisp library on Linux/SBCL. It includes a
+[native Unix-socket NBD server](nbd.md), but no object-backed volume service.
+Run `./scripts/test-lisp.sh` locally; load `ceto.asd` through ASDF
+for REPL inspection. NBD requests exercise the session API in userspace; Ceph
+writes do not reach this library yet.
 
 Ironclad provides CRC32 and OS random bytes. Lisp-binary declares the binary
 layouts, using its Flexi-Streams dependency for bounded in-memory streams. FiveAM provides
@@ -122,10 +124,10 @@ chunk size.
 The 1 MiB write-record limit bounds allocations and journal framing. It does not
 mean that writes consume 1 MiB, or that a sector is 1 MiB. The journal remains
 byte-addressable internally; small unaligned test writes verify overlapping
-replay. At the future NBD boundary, advertise the persisted logical sector size
-and enforce aligned offsets and lengths. A request may span many sectors.
-Negotiate minimum, preferred and maximum sizes through `NBD_INFO_BLOCK_SIZE`;
-if retaining a 1 MiB request cap, do not silently assume it is NBD's default.
+replay. The NBD boundary advertises the persisted logical sector size
+and enforces aligned offsets and lengths. A request may span many sectors.
+GO requires `NBD_INFO_BLOCK_SIZE` negotiation for the minimum, preferred and
+1 MiB maximum request sizes.
 See the [NBD size constraints](https://github.com/NetworkBlockDevice/nbd/blob/master/doc/proto.md#size-constraints)
 and the inspected Ceph `KernelDevice::open` / `BlockDevice::is_valid_io`.
 
@@ -217,7 +219,8 @@ most 1 MiB payload). Recovery buffers one frame at a time, regardless of log siz
 SBCL heap overhead/GC and the kernel page cache need measurement separately;
 these are allocation/cardinality bounds, not a measured hard RSS limit. The current
 index stalls new dirty-sector admission when full. On-disk index spill, reclaim,
-a hot payload-cache policy and NBD request-queue limits remain unfinished.
+and a hot payload-cache policy remain unfinished. The [NBD layer](nbd.md) bounds
+its pending requests separately.
 
 Buffered reads already benefit from the OS page cache. `mmap` is a possible
 future record-access mechanism, not a replacement for the sector/version index.
@@ -228,7 +231,7 @@ reclamation; truncating a mapped file can raise `SIGBUS`. See
 ## Remaining before writable volumes
 
 Distributed fencing/ownership transfer; durable cloud adapters and real-network
-ambiguous-request reconciliation; NBD;
+ambiguous-request reconciliation; kernel NBD and Ceph integration;
 physical space reservation, reclamation and watermarks; asynchronous upload and
 safe clean detach. The journal currently grows until its budget is exhausted.
 These are prerequisites for integrating it beneath BlueStore.

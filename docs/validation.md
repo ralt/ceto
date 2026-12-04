@@ -10,7 +10,7 @@ Flexi-Streams 1.0.20 and FiveAM 1.4.3.
 No running containers. ASDF declares the codecs as runtime dependencies and FiveAM
 only for `ceto/tests`.
 
-- **1,679 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+- **1,704 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
   version rejection, cache identity mismatch/corruption and exclusive locking.
 - Logical sector geometry persists across reopen. A 512-byte-sector journal
   flushes/replays; invalid geometry and cache/remote sector mismatches fail.
@@ -70,6 +70,12 @@ only for `ceto/tests`.
   records claiming oversized payloads/paths, insufficient input, and truncated or
   trailing fixed fields fail decoding. Original pre-library journal fixtures also
   remain readable. Ceto validates field lengths before lisp-binary allocates arrays.
+- Nineteen NBD wire checks compare big-endian greeting, request, reply and
+  block-size fields with independent byte vectors, preserving high cookie bits.
+  Truncated/trailing layouts and oversized counted fields fail decoding. Six
+  synchronized-limit checks ensure invalid changes update neither limit, disk
+  budget increases leave the index cap unchanged, and explicit index growth
+  permits new sectors while earlier writes remain readable and flushable.
 - **Twelve separate-process SIGKILL cases passed**: partial uncommitted append,
   journal synced, frontier synced, frontier renamed, directory synced, flush
   acknowledged, and cache-lock exclusion/release after process kill. The parent
@@ -83,15 +89,66 @@ only for `ceto/tests`.
 
 Final run fixtures:
 
-- `artifacts/persistence/5E5C6AD75F52BB24CE961F3B46288CC6/`
-- `artifacts/crash/0ec3ded8b2f34c68ae11b8598839f452/report.json`
+- `artifacts/persistence/0416ACE781C3CF785CFE83C562E5C923/`
+- `artifacts/crash/a0fcbde35a454259b819f5b328a9e76c/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash
 ordering. It does **not** prove power-loss/device-cache behaviour, real ENOSPC
 space reservation, real-network ambiguity handling, distributed fencing,
-cross-host takeover, NBD conformance, asynchronous upload or database performance.
+cross-host takeover, kernel NBD conformance, asynchronous upload or database performance.
 Those paths are unfinished; [the protocol](persistence.md) lists the boundaries.
+
+## Native NBD integration
+
+Command: `CETO_LIBNBD=/path/to/libnbd.so.0 ./scripts/test-nbd.sh`, Debian SBCL
+2.5.2, Python 3 and libnbd 1.22.2. The tested shared library is retained in the
+local evaluation tools; it is not a runtime dependency of Ceto. The
+[native server](nbd.md) uses SBCL's bundled `sb-bsd-sockets`.
+
+**Fourteen userspace NBD cases passed** against the actual journal/session API:
+
+- libnbd negotiated fixed-newstyle GO and the persisted geometry at both 512-byte
+  and 4 KiB sector sizes, with a 4 KiB preferred size and 1 MiB request cap.
+  FLUSH is advertised; FUA is not.
+- Seed `20261204`: 600 byte-varying 4 KiB writes, periodic flushes and sampled
+  reads, followed by a full 1 MiB comparison with the saved byte model.
+- After acknowledged FLUSH, SIGKILL and a new process using the same cache, all
+  expected bytes remained readable through NBD. The remote dirty head is a saved
+  test oracle imported into the in-memory backend, not a cloud provider.
+- Journal exhaustion held a WRITE while a later READ and FLUSH completed.
+  Increasing the journal budget through the synchronized API and notifying
+  admission resumed that same request on the same connection. A separate index
+  exhaustion case resumed only after explicitly increasing the index cap.
+- Eight queued writes, including the blocked worker, reserved 32 KiB for eight
+  4 KiB bodies. Submitting a ninth request and releasing admission kept peak
+  reservations at eight and 32 KiB. The server reserves each slot before receiving
+  its payload. No disk-sized RAM allocation is
+  implied. General maximum request size is 1 MiB, hence an 8 MiB WRITE queue cap
+  plus bounded active-operation scratch buffers; RSS and GC were not measured.
+- A deliberately blocked backing read and three queued reads left WRITE and
+  FLUSH available. Releasing it returned its earlier captured view. Read queue
+  peak was four requests.
+- Unknown options, absent block-size negotiation, oversized counted fields,
+  duplicate info requests, unknown exports and invalid WRITE flags/alignment/range
+  produced the expected replies. Invalid WRITE bodies were drained, preserving
+  the next valid command; opaque all-one 64-bit cookies survived unchanged.
+- Truncated WRITE bodies were never admitted. Oversized requests/options closed
+  before payload allocation. ABORT received its acknowledgement; EXPORT_NAME was
+  refused. An existing socket path was protected from replacement.
+- An injected generic persistence error returned EIO from FLUSH and poisoned
+  subsequent READ/WRITE operations. Corrupting flushed SSD bytes returned EIO,
+  rather than zeros or a payload retained in RAM.
+- Stopping a listener woke blocked admission and interrupted socket I/O without
+  an implicit flush. Idle shutdown removed its socket; replacing the path with
+  a test-created file before shutdown preserved that file.
+
+Final report: `artifacts/nbd/ebd24c53623a4660a985d5feef62f5b4/report.json`.
+Worker logs, expected model and cache fixtures remain beside it, along with
+previous failed runs. Temporary sockets are cleaned only by their exact test
+owner. No kernel module, host block device, filesystem mount, container or Ceph
+OSD was used. This does not establish kernel-client saturation behaviour,
+production performance, power-loss durability, cloud recovery or remote upload.
 
 ## Ceph baseline
 

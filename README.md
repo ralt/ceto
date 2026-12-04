@@ -19,7 +19,9 @@ checksummed journal records, flush/replay and coherent reads of accepted writes.
 The dirty-marker interface has an
 in-memory test backend. Sessions can resume a matching dirty journal on the same
 host and cache path; cross-host takeover and distributed fencing are unsupported.
-NBD and an object-backed disk are not implemented yet. See the
+A native Unix-socket NBD server connects READ, WRITE and FLUSH to this library;
+remote data storage and upload are not implemented yet. See the
+[NBD interface](docs/nbd.md),
 [persistence protocol](docs/persistence.md) and [validation results](docs/validation.md).
 
 **Durability:** local SSD persistence on flush; asynchronous remote uploads.
@@ -87,6 +89,16 @@ Then, from the repository root:
 The ASDF test operation runs the FiveAM suite. The shell command also runs the
 separate Python-controlled SIGKILL tests.
 
+Run the separate userspace NBD harness with libnbd installed (`libnbd0` on Debian):
+
+```sh
+./scripts/test-nbd.sh
+```
+
+This exercises the actual journal/session implementation through a private Unix
+socket, including write backpressure, protocol errors and crash recovery. It does
+not attach host block devices. See [NBD operations and limits](docs/nbd.md).
+
 ## Run the development lab
 
 Requires Linux, Docker Engine and Docker Compose. No host block devices,
@@ -149,7 +161,8 @@ with NBD devices supplied by ceto.
 
 The first implementation milestone is in progress: volume identity, writer
 fencing, dirty markers and journal recovery. The persistence library is separate
-from both the evaluation prototypes and the Ceph lab; no Ceto service runs yet.
+from both the evaluation prototypes and the Ceph lab. Its native NBD server is
+tested in userspace; the Ceph lab still uses sparse files directly.
 
 See [stress testing](docs/stress-testing.md) for seeds, longer runs, failure
 fixtures and reports. Image digests and Python dependencies are pinned.

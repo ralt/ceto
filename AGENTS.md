@@ -39,7 +39,8 @@ actual evidence.
 - Run the harness and stress tests locally. Do not configure GitHub Actions.
 - The current lab uses sparse files directly. The Lisp persistence library has
   a journal, coherent sector overlay, same-host dirty-session recovery and an in-memory object-store test
-  backend. NBD, cloud adapters and distributed writer fencing are not implemented.
+  backend. A bounded native Unix-socket NBD server exercises that library; cloud
+  adapters, kernel NBD/Ceph integration and distributed writer fencing remain unfinished.
   Recovery requires a unique Linux machine ID and the original private cache path;
   never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.
 - `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;
