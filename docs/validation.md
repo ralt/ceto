@@ -9,7 +9,7 @@ filesystem, Quicklisp distribution `2024-10-12`: Ironclad 0.61 and FiveAM 1.4.3.
 No running containers. ASDF declares Ironclad as a runtime dependency and FiveAM
 only for `ceto/tests`.
 
-- **1,645 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+- **1,661 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
   version rejection, cache identity mismatch/corruption and exclusive locking.
 - Logical sector geometry persists across reopen. A 512-byte-sector journal
   flushes/replays; invalid geometry and cache/remote sector mismatches fail.
@@ -57,6 +57,13 @@ only for `ceto/tests`.
 - A semaphore-controlled backing read blocks while a concurrent write and local
   flush complete. The original read returns its captured older view; later reads
   see the new write. Fully covered reads succeed with the test backing offline.
+- Sixteen independent-memory-budget assertions verify a 1 TiB logical volume
+  with a 1 GiB journal budget and a two-entry index: a third dirty sector is
+  rejected before append, 1,024 overwrites retain two metadata references, and
+  accepted writes still flush. Disk corruption is observed on read instead of
+  being hidden by a RAM payload copy. Streamed replay advances record by record;
+  recovery with too small an index cap fails attachment. A single read-buffer
+  permit rejects another read while local writes/flushes continue.
 - **Twelve separate-process SIGKILL cases passed**: partial uncommitted append,
   journal synced, frontier synced, frontier renamed, directory synced, flush
   acknowledged, and cache-lock exclusion/release after process kill. The parent
@@ -70,8 +77,8 @@ only for `ceto/tests`.
 
 Final run fixtures:
 
-- `artifacts/persistence/2918D87ACA1F6FBC71855A2623D1F8D6/`
-- `artifacts/crash/954981c355c7441c9c5dc7bc67860a85/report.json`
+- `artifacts/persistence/32E42337A392D98C81F124CF7923D79A/`
+- `artifacts/crash/d61a4e8e320e443796344f4ded4e81c9/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash

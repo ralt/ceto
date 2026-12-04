@@ -163,21 +163,23 @@ device caches. Power-loss validation remains separate work.
 
 ## Read overlay
 
-Each session keeps the newest accepted payload for each logical sector in a
-Common Lisp hash table. Writes copy caller data, append the journal, then update
-the overlay before returning success. A failure between append and publication
-poisons the journal; no subsequent read or flush may use that incomplete view.
-Raw append/flush operations on attached journals are rejected so they cannot
-bypass the overlay. Recovery validates the durable journal and rebuilds the
-overlay in sequence; unaligned records fail volume attachment.
+Each session indexes the newest journal reference for each logical sector in a
+Common Lisp hash table. Payloads stay in the local journal. Writes append records
+and publish references before returning success. A failure during reference
+publication poisons the journal; no subsequent read or flush may use that view.
+Raw append/flush operations cannot bypass an attached session. Recovery streams
+and checks records rather than building a list of their payloads. The raw replay
+API makes a validation pass before streaming callbacks; unaligned records fail
+volume attachment.
 
-`session-read` validates range, alignment and the 1 MiB request limit before
-allocation. Under the session mutex it copies local sectors into a private
-response buffer and records contiguous gaps. It then releases the mutex and
-reads those gaps from an immutable backing generation. A concurrent write cannot
-change this captured view, and backing I/O does not hold up local writes/flushes.
-A read already in flight may complete after close. Neither callers' input
-mutations nor mutations of returned buffers affect the stored view.
+`session-read` validates range, alignment and the 1 MiB request limit. Under the
+session mutex it captures references and contiguous backing gaps, then releases
+the mutex before I/O. It reads and CRC-checks one journal record at a time, copying
+only requested sectors into a private response buffer. Each referenced record is
+read once per request. A concurrent overwrite cannot change this captured view;
+old records are not reclaimed yet. Disk errors and changed records poison the
+journal rather than being masked by RAM copies. Backing I/O does not hold up local
+writes/flushes. Close may cause an in-flight local read to fail.
 
 The internal backing interface returns either exactly the requested bytes with
 `:data`, or `nil :hole` for a range explicitly known to be unallocated. Missing,
@@ -191,12 +193,27 @@ local/base reads and failures in tests. Production backing adapters cannot be
 plugged into session attachment yet: they first need published immutable mapping
 and generation identities bound to the authoritative head.
 
-This first overlay holds dirty payloads in RAM. Retained payload bytes are bounded
-by unreclaimed journal payload bytes (default journal budget: 64 MiB), with extra
-hash-table and replay overhead. Raising the journal budget also raises potential
-RAM use. It allocates no payloads for untouched logical capacity. SSD-backed
-payload eviction and an independent RAM-cache policy remain future work; the
-overlay is not a production cache sizing or performance result.
+RAM budgets are independent of disk capacity. `open-volume-session` defaults to
+`:index-entry-limit 65536` and `:read-concurrency 4`. A write needing more index
+entries fails before append; overwrites can reuse entries, and accepted writes
+can still flush. Recovery that cannot fit the configured index fails attachment
+instead of dropping mappings. A read without a buffer permit fails before
+allocating a response. These limits do not change when the volume or journal
+budget is increased.
+
+The index contains metadata only. Each admitted read has a response of at most
+1 MiB, bounded reference metadata, and temporary buffers for one record (also at
+most 1 MiB payload). Recovery buffers one frame at a time, regardless of log size.
+SBCL heap overhead/GC and the kernel page cache need measurement separately;
+these are allocation/cardinality bounds, not a measured hard RSS limit. The current
+index stalls new dirty-sector admission when full. On-disk index spill, reclaim,
+a hot payload-cache policy and NBD request-queue limits remain unfinished.
+
+Buffered reads already benefit from the OS page cache. `mmap` is a possible
+future record-access mechanism, not a replacement for the sector/version index.
+Evaluate it with real workload measurements and explicit mapping lifetimes before
+reclamation; truncating a mapped file can raise `SIGBUS`. See
+[Linux mmap](https://man7.org/linux/man-pages/man2/mmap.2.html).
 
 ## Remaining before writable volumes
 

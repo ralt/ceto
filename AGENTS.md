@@ -22,6 +22,11 @@ actual evidence.
   to an older remote disk image. Design dirty identity/ownership before the data path.
 - Protect disk formats and acknowledged writes before optimizing throughput.
 - Bound dirty data and verify crash recovery; never hide corruption as zeros.
+- RAM must have its own budget, independent of logical volume size and local
+  SSD/journal capacity. Never mirror disk payloads in RAM. Bound indexes, cached
+  payloads, recovery buffers and pending requests separately; stream recovery
+  instead of loading the journal into memory. Validate these bounds before
+  increasing disk capacity or adding the NBD data path.
 - Use seeded stress tests, byte models and meaningful fault tests. Preserve
   failed fixtures. Containers on one host do not prove machine-loss tolerance.
 - Run the harness and stress tests locally. Do not configure GitHub Actions.

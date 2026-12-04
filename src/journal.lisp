@@ -4,6 +4,7 @@
 (defconstant +journal-header-size+ 80)
 (defconstant +maximum-write-size+ (* 1024 1024))
 (defvar *journal-writer* nil "Session authorized to append/flush an attached journal.")
+(defstruct journal-record position sequence offset length)
 (defstruct (journal (:constructor %make-journal))
   cache stream id budget (used +journal-header-size+) (sequence 0)
   (durable-sequence 0) (durable-end +journal-header-size+) failed session
@@ -30,10 +31,11 @@
       (fail 'corrupt-state "Truncated committed journal"))
     out))
 
-(defun scan-journal (journal)
-  "Validate the entire committed prefix before returning replay operations."
+(defun scan-journal (journal &optional function)
+  "Stream and validate committed records with at most one frame live at a time.
+FUNCTION, if supplied, receives logical offset, payload and immutable record reference."
   (let ((s (journal-stream journal)) (end (journal-durable-end journal))
-        (sequence 0) (operations nil))
+        (sequence 0))
     (file-position s +journal-header-size+)
     (loop while (< (file-position s) end) do
       (let* ((position (file-position s))
@@ -52,10 +54,42 @@
                        (<= (+ offset count) (cache-size (journal-cache journal))))
             (fail 'corrupt-state "Invalid committed journal sequence/range"))
           (setf sequence seq)
-          (push (cons offset (subseq p 20)) operations))))
+          (when function
+            (funcall function offset (subseq p 20)
+                     (make-journal-record :position position :sequence seq :offset offset :length count))))))
     (unless (and (= (file-position s) end) (= sequence (journal-durable-sequence journal)))
       (fail 'corrupt-state "Journal does not reach its durable frontier"))
-    (nreverse operations)))
+    sequence))
+
+(defun read-journal-record (journal record)
+  "Read and checksum a single referenced record, including accepted/unflushed data."
+  (sb-thread:with-mutex ((journal-mutex journal))
+    (require-healthy-journal journal)
+    (let ((s (journal-stream journal)))
+      (unwind-protect
+           (handler-case
+               (progn
+                 (unless (and (journal-record-p record)
+                              (<= +journal-header-size+ (journal-record-position record))
+                              (<= 1 (journal-record-length record) +maximum-write-size+)
+                              (<= (+ (journal-record-position record) 40 (journal-record-length record))
+                                  (journal-used journal)))
+                   (fail 'corrupt-state "Invalid journal reference"))
+                 (finish-output s) ; make accepted buffered appends readable, without fsync
+                 (file-position s (journal-record-position record))
+                 (let* ((header (read-exact s 16)) (length (get-number header 12 4)))
+                   (unless (= length (+ 20 (journal-record-length record)))
+                     (fail 'corrupt-state "Referenced journal length changed"))
+                   (let ((p (decode-envelope
+                             (concatenate 'octets header (read-exact s (+ length 4)))
+                             4 (+ +maximum-write-size+ 40))))
+                     (unless (and (= (get-number p 0 8) (journal-record-sequence record))
+                                  (= (get-number p 8 8) (journal-record-offset record))
+                                  (= (get-number p 16 4) (journal-record-length record)))
+                       (fail 'corrupt-state "Referenced journal identity changed"))
+                     (subseq p 20))))
+             (error (e) (setf (journal-failed journal) t) (error e)))
+        (file-position s (journal-used journal))))))
 
 (defun open-journal (cache &key create (budget (* 64 1024 1024)))
   "Open a serialized append journal. CREATE is explicit and never repairs files.
@@ -129,7 +163,9 @@ This is a persistence component, not yet an attached writable volume."
     (let ((cost (+ 40 (length data))))
       (when (> (+ (journal-used j) cost) (journal-budget j))
         (fail 'capacity-exhausted "Journal budget exhausted; admission must wait for reclamation"))
-      (let ((p (bytes (+ 20 (length data)))))
+      (let ((p (bytes (+ 20 (length data))))
+            (record (make-journal-record :position (journal-used j) :sequence (1+ (journal-sequence j))
+                                         :offset offset :length (length data))))
         (put-number p 0 8 (1+ (journal-sequence j)))
         (put-number p 8 8 offset) (put-number p 16 4 (length data))
         (replace p data :start1 20)
@@ -137,7 +173,8 @@ This is a persistence component, not yet an attached writable volume."
             (progn
               (write-sequence (envelope 4 p) (journal-stream j))
               (incf (journal-used j) cost)
-              (incf (journal-sequence j)))
+              (incf (journal-sequence j))
+              (values (journal-sequence j) record))
           (error (e) (setf (journal-failed j) t) (error e)))))))
 
 (defun flush-journal (j)
@@ -162,10 +199,12 @@ Runs under the journal mutex; FUNCTION must not call back into this journal."
   (sb-thread:with-mutex ((journal-mutex j))
     (require-healthy-journal j)
     (unwind-protect
-         (let ((operations
-                 (handler-case (scan-journal j)
-                   (error (e) (setf (journal-failed j) t) (error e)))))
-           (dolist (op operations) (funcall function (car op) (cdr op))))
+         (handler-case
+             (progn
+               (scan-journal j) ; validate the whole prefix before any callback
+               (scan-journal j (lambda (offset data record)
+                                 (declare (ignore record)) (funcall function offset data))))
+           (error (e) (setf (journal-failed j) t) (error e)))
       (file-position (journal-stream j) (journal-used j)))))
 
 (defun close-journal (j)

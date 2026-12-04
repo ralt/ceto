@@ -62,6 +62,9 @@ publishing their remote payloads and recovery metadata safely.
 
 ## Capacity and operating costs
 
+- RAM has a separate budget. Disk capacity must not imply an equally large RAM
+  allocation. Keep payloads on SSD; bound index entries, read buffers, recovery
+  memory and pending requests independently of volume and journal capacity.
 - Cold reads depend on object-storage latency and availability. Scans such as
   Ceph scrub and backfill can displace useful cached data.
 - Uploads must keep up over time. Reserve journal space before accepting writes;

@@ -2,77 +2,94 @@
 (in-package #:ceto)
 
 (defgeneric backing-read (backing offset length)
-  (:documentation "Read an immutable backing generation. Return OCTETS :DATA of
-exactly LENGTH bytes, or NIL :HOLE only for a range known to be unallocated.
-Missing data, corruption and transport errors must signal, never become holes.
-This interface is internal until remote generation binding is implemented."))
+  (:documentation "Read an immutable backing generation. Return exact OCTETS :DATA
+or NIL :HOLE only for a range known to be unallocated. Missing/corrupt data and
+transport failures must signal. Internal until remote generation binding exists."))
 
 (defstruct empty-backing)
 (defmethod backing-read ((backing empty-backing) offset length)
-  (declare (ignore backing offset length))
-  (values nil :hole))
+  (declare (ignore backing offset length)) (values nil :hole))
 
-(defstruct (overlay (:constructor make-overlay (sector-size)))
-  sector-size (sectors (make-hash-table :test 'eql)) (sequence 0)
-  ;; Current head format has no published data: its entire base is unallocated.
+(defstruct overlay-reference record displacement)
+(defstruct (overlay (:constructor make-overlay (sector-size entry-limit)))
+  sector-size entry-limit (sectors (make-hash-table :test 'eql)) (sequence 0)
   (backing (make-empty-backing)))
 
-(defun prepare-overlay-write (overlay offset data)
-  (let ((sector (overlay-sector-size overlay)))
-    (unless (and (zerop (mod offset sector)) (zerop (mod (length data) sector)))
+(defun prepare-overlay-write (overlay offset length &optional record)
+  (let* ((sector (overlay-sector-size overlay)) (table (overlay-sectors overlay))
+         (needed 0))
+    (unless (and (zerop (mod offset sector)) (zerop (mod length sector)))
       (fail 'corrupt-state "Unaligned record in a volume journal"))
-    (loop for start from 0 below (length data) by sector
-          collect (cons (/ (+ offset start) sector) (subseq data start (+ start sector))))))
+    (loop for start from 0 below length by sector do
+      (unless (nth-value 1 (gethash (/ (+ offset start) sector) table)) (incf needed)))
+    (when (> (+ (hash-table-count table) needed) (overlay-entry-limit overlay))
+      (fail 'capacity-exhausted "Overlay index budget exhausted"))
+    (loop for start from 0 below length by sector
+          collect (cons (/ (+ offset start) sector)
+                        (make-overlay-reference :record record :displacement start)))))
 
-(defun apply-overlay-write (overlay pieces sequence)
+(defun apply-overlay-write (overlay pieces sequence &optional record)
   (unless (= sequence (1+ (overlay-sequence overlay)))
     (fail 'corrupt-state "Overlay sequence disagrees with journal"))
   (dolist (piece pieces)
+    (when record (setf (overlay-reference-record (cdr piece)) record))
     (setf (gethash (car piece) (overlay-sectors overlay)) (cdr piece)))
   (setf (overlay-sequence overlay) sequence))
 
-(defun recover-overlay (journal)
-  "Called with the journal lock held, before admitting any session writes."
-  (let ((overlay (make-overlay (cache-sector-size (journal-cache journal)))))
+(defun recover-overlay (journal entry-limit)
+  "Caller holds journal lock. Stream payloads; retain only bounded metadata."
+  (let ((overlay (make-overlay (cache-sector-size (journal-cache journal)) entry-limit)))
     (handler-case
         (progn
-          ;; Validate the whole committed prefix before exposing any recovered view.
-          (dolist (op (scan-journal journal))
-            (apply-overlay-write overlay (prepare-overlay-write overlay (car op) (cdr op))
-                                 (1+ (overlay-sequence overlay))))
+          (scan-journal journal
+                        (lambda (offset data record)
+                          (apply-overlay-write overlay
+                                               (prepare-overlay-write overlay offset (length data) record)
+                                               (journal-record-sequence record))))
           (unless (= (overlay-sequence overlay) (journal-sequence journal))
             (fail 'corrupt-state "Recovered overlay frontier disagrees with journal"))
           overlay)
       (error (e) (setf (journal-failed journal) t) (error e)))))
 
 (defun snapshot-overlay-read (overlay offset length)
-  "Return a private output buffer and contiguous holes, relative to OFFSET.
-Caller serializes with overlay updates; no I/O happens while taking the view."
-  (let ((output (bytes length)) (sector (overlay-sector-size overlay))
+  "Capture bounded metadata only; group sectors by record to verify each once."
+  (let ((groups (make-hash-table :test 'eq)) (sector (overlay-sector-size overlay))
         (gap nil) (holes nil))
     (loop for start from 0 below length by sector do
-      (multiple-value-bind (data present) (gethash (/ (+ offset start) sector) (overlay-sectors overlay))
+      (multiple-value-bind (ref present) (gethash (/ (+ offset start) sector) (overlay-sectors overlay))
         (cond
           (present
-           (unless (and (typep data 'octets) (= (length data) sector))
-             (fail 'corrupt-state "Invalid cached sector payload"))
+           (unless (and (overlay-reference-p ref) (journal-record-p (overlay-reference-record ref))
+                        (typep (overlay-reference-displacement ref) '(integer 0 *))
+                        (<= (+ (overlay-reference-displacement ref) sector)
+                            (journal-record-length (overlay-reference-record ref)))
+                        (= (+ offset start) (+ (journal-record-offset (overlay-reference-record ref))
+                                              (overlay-reference-displacement ref))))
+             (fail 'corrupt-state "Invalid cached sector reference"))
            (when gap (push (cons gap (- start gap)) holes) (setf gap nil))
-           (replace output data :start1 start))
+           (push (cons start (overlay-reference-displacement ref))
+                 (gethash (overlay-reference-record ref) groups)))
           ((null gap) (setf gap start)))))
     (when gap (push (cons gap (- length gap)) holes))
-    (values output (nreverse holes))))
+    (values groups (nreverse holes))))
 
-(defun complete-overlay-read (backing offset output holes)
-  "Fill only gaps in an already captured view; caller holds no session lock."
-  (dolist (hole holes)
-    (let ((start (car hole)) (length (cdr hole)))
-      (multiple-value-bind (data status) (backing-read backing (+ offset start) length)
-        (case status
-          (:hole
-           (when data (fail 'corrupt-state "Backing hole unexpectedly carries data")))
-          (:data
-           (unless (and (typep data 'octets) (= (length data) length))
-             (fail 'corrupt-state "Missing or short backing read"))
-           (replace output data :start1 start))
-          (otherwise (fail 'corrupt-state "Backing read did not return data or an explicit hole"))))))
-  output)
+(defun complete-overlay-read (journal backing offset length sector groups holes)
+  "Keep one journal frame live at a time; no session lock is held during I/O."
+  (let ((output (bytes length)))
+    (maphash (lambda (record pieces)
+               (let ((data (read-journal-record journal record)))
+                 (dolist (piece pieces)
+                   (replace output data :start1 (car piece) :end1 (+ (car piece) sector)
+                                        :start2 (cdr piece) :end2 (+ (cdr piece) sector)))))
+             groups)
+    (dolist (hole holes)
+      (let ((start (car hole)) (count (cdr hole)))
+        (multiple-value-bind (data status) (backing-read backing (+ offset start) count)
+          (case status
+            (:hole (when data (fail 'corrupt-state "Backing hole unexpectedly carries data")))
+            (:data
+             (unless (and (typep data 'octets) (= (length data) count))
+               (fail 'corrupt-state "Missing or short backing read"))
+             (replace output data :start1 start))
+            (otherwise (fail 'corrupt-state "Backing read did not return data or an explicit hole"))))))
+    output))

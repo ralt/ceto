@@ -97,10 +97,11 @@ replies were lost, but cannot omit a successful flush on a surviving local disk.
 An upload of version N must never mark a newer overwrite N+1 clean. Dirty cache
 entries cannot be evicted until their journal or remote representation is safe.
 
-The first session overlay is implemented as private sector payloads in a CL hash
-table, rebuilt from the validated durable journal. Reads capture a view under
-the session lock, then perform backing reads outside it. See
-[the read contract and current RAM limits](persistence.md#read-overlay).
+The session overlay stores sector-to-journal references in a bounded CL hash
+table; payloads remain on SSD. Recovery streams records. Reads capture references
+under the session lock, then perform local/backing I/O outside it. Index entries
+and read buffers have budgets independent of volume and journal capacity. See
+[the read contract and RAM limits](persistence.md#read-overlay).
 
 ## Object representation and upload
 

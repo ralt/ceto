@@ -2,7 +2,7 @@
 (in-package #:ceto)
 
 (defstruct (volume-session (:constructor %make-volume-session))
-  journal owner overlay (active t) (mutex (sb-thread:make-mutex :name "volume session")))
+  journal owner overlay read-slots (active t) (mutex (sb-thread:make-mutex :name "volume session")))
 
 (defun local-node-id ()
   "Unique Linux host identity. Cloned hosts must have distinct machine IDs."
@@ -50,11 +50,13 @@
         (fail 'corrupt-state "Invalid remote volume head or geometry"))
       (values p version))))
 
-(defun open-volume-session (store journal)
+(defun open-volume-session (store journal &key (index-entry-limit 65536) (read-concurrency 4))
   "Claim a clean head or resume its exact same-host/cache/journal owner.
 Caller holds the cache lock through JOURNAL. Never transfers ownership, expires
 a lease or clears a dirty marker. Only local private filesystems are supported.
 An ambiguous remote update returns an error; reopen/retry reconciles the owner."
+  (unless (and (typep index-entry-limit '(integer 1 *)) (typep read-concurrency '(integer 1 64)))
+    (error "Invalid independent index/read budgets"))
   (sb-thread:with-mutex ((journal-mutex journal))
     (require-healthy-journal journal)
     (when (journal-session journal) (fail 'ownership-conflict "Journal session already claimed"))
@@ -90,7 +92,8 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
                                           (cache-sector-size cache) (cache-id cache) owner))
              (boundary :dirty-marker-published)))
           (let ((session (%make-volume-session :journal journal :owner owner
-                                               :overlay (recover-overlay journal))))
+                                               :overlay (recover-overlay journal index-entry-limit)
+                                               :read-slots (sb-thread:make-semaphore :count read-concurrency))))
             (setf (journal-session journal) session)
             session))))))
 
@@ -122,36 +125,41 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
            (overlay (volume-session-overlay session))
            ;; Keep the journal and overlay independent of caller-owned buffers.
            (payload (copy-seq data))
-           (pieces (prepare-overlay-write overlay offset payload))
-           (*journal-writer* session)
-           (sequence (append-write journal offset payload)))
-      (handler-case
-          (progn
-            (boundary :write-appended)
-            (apply-overlay-write overlay pieces sequence)
-            (boundary :overlay-published)
-            sequence)
-        (error (e)
-          ;; An append without a complete visible overlay must never be acknowledged.
-          (setf (journal-failed journal) t)
-          (error e))))))
+           (pieces (prepare-overlay-write overlay offset (length payload)))
+           (*journal-writer* session))
+      (multiple-value-bind (sequence record) (append-write journal offset payload)
+        (handler-case
+            (progn
+              (boundary :write-appended)
+              (apply-overlay-write overlay pieces sequence record)
+              (boundary :overlay-published)
+              sequence)
+          (error (e)
+            ;; Never acknowledge an append without its complete visible index.
+            (setf (journal-failed journal) t)
+            (error e)))))))
 
 (defun session-read (session offset length)
   "Return a private aligned read, linearized when its overlay view is captured.
 Backing I/O happens outside the session mutex. An in-flight read may complete
 after session close, but always uses its captured immutable backing generation."
-  (multiple-value-bind (output holes backing)
-      (sb-thread:with-mutex ((volume-session-mutex session))
-        (require-active-session session)
-        (validate-session-range session offset length)
-        (let ((overlay (volume-session-overlay session)))
-          (handler-case
-              (multiple-value-bind (output holes) (snapshot-overlay-read overlay offset length)
-                (values output holes (overlay-backing overlay)))
-            (corrupt-state (e)
-              (setf (journal-failed (volume-session-journal session)) t)
-              (error e)))))
-    (complete-overlay-read backing offset output holes)))
+  (let ((slots (volume-session-read-slots session)))
+    (unless (sb-thread:try-semaphore slots)
+      (fail 'capacity-exhausted "Concurrent read-buffer budget exhausted"))
+    (unwind-protect
+         (multiple-value-bind (groups holes backing sector)
+             (sb-thread:with-mutex ((volume-session-mutex session))
+               (require-active-session session)
+               (validate-session-range session offset length)
+               (let ((overlay (volume-session-overlay session)))
+                 (handler-case
+                     (multiple-value-bind (groups holes) (snapshot-overlay-read overlay offset length)
+                       (values groups holes (overlay-backing overlay) (overlay-sector-size overlay)))
+                   (corrupt-state (e)
+                     (setf (journal-failed (volume-session-journal session)) t)
+                     (error e)))))
+           (complete-overlay-read (volume-session-journal session) backing offset length sector groups holes))
+      (sb-thread:signal-semaphore slots))))
 
 (defun session-flush (session)
   (sb-thread:with-mutex ((volume-session-mutex session))
