@@ -37,19 +37,44 @@ Only an in-memory backend exists, for tests. Reads/writes copy buffers and its
 conditional updates are mutex-protected. It supplies no durability or network
 failure evidence. Cloud range reads, immutable payloads and deletion come later.
 
-`create-volume` creates a clean head. `mark-dirty` checks its volume ID, size and
-sector geometry,
-then conditionally publishes the cache ID and a fresh owner ID before any future
-local-only durable writes. A competing transition loses the comparison. The
-marker is not cleared by closing a cache or flushing a journal.
+`create-volume` creates a clean head. `open-volume-session` takes an already-open,
+validated journal and returns an inspectable session only after ownership is
+established. It checks the remote volume ID, size and sector geometry. Before a
+clean-to-dirty conditional update, it persists an `owner` record containing the
+volume, cache, journal generation, owner ID, Linux machine ID and canonical cache
+path, then syncs the directory. A competing claim loses the comparison.
 
-**All dirty attachment is currently refused, even for the same cache.** There
-is no expiration, takeover or clean-release API. A cache ID is not proof that
-another process on another host stopped. Before serving I/O, we still need a
-recovery protocol that fences a previous writer, binds its owner epoch to local
-recovery state, and resolves ambiguous remote updates. Remote publication CAS
-alone cannot fence a stale process acknowledging local flushes. Local journal
-recovery tests below exercise the component directly, not a dirty volume attach.
+A same-host restart first acquires the cache lock and validates the journal.
+Its owner record must match the machine, path and journal, and the remote dirty
+marker must contain the same cache and owner IDs. The owner ID remains stable
+through process/machine restart: there is no timed lease or takeover. The original
+cache lock excludes a still-running local process. Session writes enforce logical
+sector alignment; the raw journal interface remains byte-addressable for component
+testing. Session writes/flushes serialize with close and do not contact object
+storage again after attachment. Remote unavailability still blocks new attachment.
+
+If the initial claim times out, no session is returned. A retry/reopen reconciles
+the existing local owner record: a clean head may be conditionally claimed with
+that same ID; a matching dirty head may resume. A foreign dirty owner, missing
+owner file, wrong journal or corrupt metadata fails attachment. A provisional
+record left before publication is synced again before retry. Closing a session
+closes the journal without clearing the marker or implicitly flushing.
+
+**This is a same-host local-cache protocol, not distributed fencing.** It requires
+unique, persistent Linux `/etc/machine-id` values and a private local filesystem.
+Live cache cloning, restoring stale snapshots, changing machine identity, replacing
+directories underneath a running service and shared cache filesystems are outside
+the supported model. A copied host with the same machine ID and same cache path
+cannot be distinguished by this protocol; cloning must be prevented operationally.
+Cache IDs alone cannot prove that a writer on another host stopped. There is no
+cross-host takeover, migration, clean-release or forced-attach API. Adding any of
+those requires a separate fencing design before another writer can be admitted.
+
+`mark-dirty` remains a low-level clean-claim probe without a local owner record;
+its claims cannot be resumed by the session API. New service code should use
+`open-volume-session`, `session-write`, `session-flush` and `close-volume-session`.
+The memory backend and static head-oracle crash fixtures do not establish cloud
+provider durability or network partition safety.
 
 ## Local format, version 1
 
@@ -66,6 +91,7 @@ and checksum mismatches fail recovery.
 | 3: journal header | volume ID (16), cache ID (16), journal generation (16), volume size (u64), logical sector size (u32) |
 | 4: write | sequence (u64), byte offset (u64), data length (u32), data |
 | 5: frontier | volume ID (16), cache ID (16), journal generation (16), durable sequence (u64), durable file end (u64) |
+| 6: local owner | volume ID (16), cache ID (16), journal generation (16), owner ID (16), machine ID (16), path byte length (u32), canonical UTF-8 cache path (up to 2,048 bytes) |
 
 The journal generation identifies one journal file, not a distributed writer
 epoch. Sequences start at 1 and must be contiguous. Writes are 1 byte to 1 MiB
@@ -136,8 +162,8 @@ device caches. Power-loss validation remains separate work.
 
 ## Remaining before writable volumes
 
-Distributed fencing and dirty restart; owner-epoch binding; durable cloud
-adapters and ambiguous-request reconciliation; coherent read overlay and NBD;
+Distributed fencing/ownership transfer; durable cloud adapters and real-network
+ambiguous-request reconciliation; coherent read overlay and NBD;
 physical space reservation, reclamation and watermarks; asynchronous upload and
 safe clean detach. The journal currently grows until its budget is exhausted.
 These are prerequisites for integrating it beneath BlueStore.

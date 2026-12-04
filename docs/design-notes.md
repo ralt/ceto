@@ -185,8 +185,10 @@ fail closed.
 Clear the marker only after proving all relevant writes are remotely committed,
 with no concurrent local writes able to invalidate that proof. A quiesced drain
 and clean detach can establish this. A remote checkpoint/drain operation is
-separate from ordinary NBD FLUSH. Exact marker transitions and writer fencing
-remain the first protocol-design task, not an implemented mechanism.
+separate from ordinary NBD FLUSH. Same-host session claim/restart is now
+implemented with a persisted owner bound to the machine, cache path and journal;
+see [the exact protocol and assumptions](persistence.md#identity-and-ownership).
+Distributed takeover, real-provider validation and clean release remain unfinished.
 
 ## Failure expectations
 

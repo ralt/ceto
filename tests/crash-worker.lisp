@@ -7,10 +7,45 @@
   ;; The Python parent sends SIGKILL; no unwinding or close handlers run.
   (loop (sleep 1)))
 
+(defun run-session-worker (mode dir point)
+  ;; The frozen head is a test oracle for an already-published remote owner.
+  ;; It does not emulate network failures or provider persistence guarantees.
+  (let* ((volume (make-array 16 :element-type '(unsigned-byte 8) :initial-element 1))
+         (store (make-memory-store)) (prepare (string= mode "session-prepare"))
+         (c (if prepare (create-cache dir volume 8192) (open-cache dir volume 8192)))
+         (j (open-journal c :create prepare)) (session nil)
+         (head-path (merge-pathnames "remote-head-oracle" dir)))
+    (if prepare
+        (create-volume store volume 8192)
+        (object-replace store (volume-key volume) nil (read-small-file head-path)))
+    (setf session (open-volume-session store j))
+    (cond
+      (prepare
+       (write-durable-file head-path (object-read store (volume-key volume)))
+       (sync-directory dir)
+       (session-write session 0 (make-array 4096 :element-type '(unsigned-byte 8) :initial-element 7))
+       (session-flush session))
+      ((string= mode "session-interrupt")
+       (session-write session 4096 (make-array 4096 :element-type '(unsigned-byte 8) :initial-element 9))
+       (let ((*persistence-hook* (lambda (p) (when (string-equal point (symbol-name p))
+                                             (stop-at-boundary)))))
+         (session-flush session))
+       (if (string= point "acknowledged") (stop-at-boundary) (error "Boundary not reached")))
+      ((string= mode "session-verify")
+       (let ((image (bytes 8192)))
+         (replay-journal j (lambda (offset data) (replace image data :start1 offset)))
+         (assert (every (lambda (b) (= b 7)) (subseq image 0 4096)))
+         (assert (every (lambda (b) (= b (if (string= point "acknowledged") 9 0)))
+                        (subseq image 4096)))
+         (write-line "VERIFIED"))))
+    (close-volume-session session) (close-cache c)))
+
 (destructuring-bind (mode path point) (uiop:command-line-arguments)
   (let* ((dir (pathname path)) (volume (make-array 16 :element-type '(unsigned-byte 8)
                                                   :initial-element 1)))
     (cond
+      ((member mode '("session-prepare" "session-interrupt" "session-verify") :test #'equal)
+       (run-session-worker mode dir point))
       ((string= mode "prepare")
        (let* ((c (create-cache dir volume 4096)) (j (open-journal c :create t)))
          (append-write j 0 (make-array 16 :element-type '(unsigned-byte 8) :initial-element 7))

@@ -10,13 +10,15 @@
                (:file "src/format")
                (:file "src/cache")
                (:file "src/store")
-               (:file "src/journal")))
+               (:file "src/journal")
+               (:file "src/session")))
 
 (asdf:defsystem "ceto/tests"
   :description "Ceto persistence regressions"
   :license "GPL-3.0-only"
   :depends-on ("ceto" (:version "fiveam" "1.4.3"))
-  :components ((:file "tests/persistence"))
+  :serial t
+  :components ((:file "tests/persistence") (:file "tests/session"))
   :perform (test-op (operation component)
              (declare (ignore operation component))
              (unless (uiop:symbol-call :ceto/tests :run-tests)

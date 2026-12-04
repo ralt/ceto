@@ -26,8 +26,10 @@ actual evidence.
   failed fixtures. Containers on one host do not prove machine-loss tolerance.
 - Run the harness and stress tests locally. Do not configure GitHub Actions.
 - The current lab uses sparse files directly. The Lisp persistence library has
-  a journal and an in-memory object-store test backend; NBD, cloud adapters and
-  distributed writer fencing are not implemented. See `docs/persistence.md`.
+  a journal, same-host dirty-session recovery and an in-memory object-store test
+  backend. NBD, cloud adapters and distributed writer fencing are not implemented.
+  Recovery requires a unique Linux machine ID and the original private cache path;
+  never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.
 - `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;
   scope fixture cleanup to exact IDs created by the test.
 - Use small, coherent commits with motivation in their bodies. Do not push or

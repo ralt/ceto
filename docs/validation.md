@@ -9,7 +9,7 @@ filesystem, Quicklisp distribution `2024-10-12`: Ironclad 0.61 and FiveAM 1.4.3.
 No running containers. ASDF declares Ironclad as a runtime dependency and FiveAM
 only for `ceto/tests`.
 
-- **131 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+- **169 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
   version rejection, cache identity mismatch/corruption and exclusive locking.
 - Logical sector geometry persists across reopen. A 512-byte-sector journal
   flushes/replays; invalid geometry and cache/remote sector mismatches fail.
@@ -32,26 +32,37 @@ only for `ceto/tests`.
 - Frozen pre-Ironclad identity, journal and frontier files replay correctly;
   appending and flushing a new record preserves that existing version-1 state.
   Four compatibility assertions supplement the original 127 checks.
+- Another 38 checks cover the session gate: aligned writes/flushes after claim,
+  same-host reopen with acknowledged bytes, closed-handle rejection, and refusal
+  of missing/corrupt owners, replaced journals, copied paths, changed machine
+  identity or a changed remote owner. A competing cache cannot attach.
+- Injected claim interruption after owner-file sync, directory sync or remote
+  publication, plus simulated requests failing before or after a conditional
+  commit, return no session. Reopen reconciles the same persisted owner. Once
+  attached, writes and local flushes continue with the test store offline.
 - Loading `ceto` alone leaves FiveAM unloaded. The named geometry test runs twice
   in the same Lisp process, passing nine checks each time with distinct retained
   fixture directories. Failed FiveAM results make the ASDF/script run exit nonzero.
-- **Seven separate-process SIGKILL cases passed**: partial uncommitted append,
+- **Nine separate-process SIGKILL cases passed**: partial uncommitted append,
   journal synced, frontier synced, frontier renamed, directory synced, flush
   acknowledged, and cache-lock exclusion/release after process kill. The parent
   waits for an explicit boundary receipt before killing the child. Recovery
   preserves all acknowledged bytes; unacknowledged writes follow the observed
-  atomic rename boundary on this filesystem.
+  atomic rename boundary on this filesystem. Two additional cases use the session
+  API, kill after journal sync or after acknowledged flush, then reattach and
+  verify bytes in a fresh process. Their remote dirty head is a frozen test
+  oracle imported into a memory backend, not a durable cloud adapter.
 
 Final run fixtures:
 
-- `artifacts/persistence/7907AE33E99FAC1A7DA6D50E34F89DAE/`
-- `artifacts/crash/5badcf53c3df47ae9ced8afaa99e5ae4/report.json`
+- `artifacts/persistence/6231DA3FC4818302DCE4C17924E552C6/`
+- `artifacts/crash/f1b878f9b1224e33bf84975ff3b7cd2b/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash
 ordering. It does **not** prove power-loss/device-cache behaviour, real ENOSPC
-space reservation, network ambiguity handling, distributed fencing, safe dirty
-reattachment, NBD conformance, asynchronous upload or database performance.
+space reservation, real-network ambiguity handling, distributed fencing,
+cross-host takeover, NBD conformance, asynchronous upload or database performance.
 Those paths are unfinished; [the protocol](persistence.md) lists the boundaries.
 
 ## Ceph baseline

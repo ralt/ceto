@@ -5,7 +5,7 @@
 (defconstant +maximum-write-size+ (* 1024 1024))
 (defstruct (journal (:constructor %make-journal))
   cache stream id budget (used +journal-header-size+) (sequence 0)
-  (durable-sequence 0) (durable-end +journal-header-size+) failed
+  (durable-sequence 0) (durable-end +journal-header-size+) failed session
   (mutex (sb-thread:make-mutex :name "local journal")))
 
 (defun journal-identity (cache id)

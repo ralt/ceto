@@ -53,8 +53,9 @@ a write-back session, not a remote request per flush. Missing required local sta
 must fail attachment; Ceph then needs an explicit OSD replacement/rebuild.
 
 Each volume needs one fenced writer. The first library implements a local cache
-lock, clean-to-dirty conditional publication and journal recovery. It rejects all
-dirty reattachment; distributed fencing and safe resume remain to implement.
+lock, clean-to-dirty conditional publication and journal recovery. A persisted
+owner record permits matching same-host/cache-path restarts. Different hosts,
+paths, owners or journals fail attachment; distributed takeover is unsupported.
 Missing or corrupt committed bytes must produce errors, never fabricated zeros.
 Reclaim journal records only after
 publishing their remote payloads and recovery metadata safely.
@@ -88,8 +89,9 @@ passed [feasibility checks](validation.md#sbcl-service-evaluation); the Ceto
 volume service is not implemented. A [persistence library](persistence.md) now
 implements identity files, local locking, bounded journal append and flush/replay,
 with seeded byte-model and process-kill tests. Remote marker tests use an
-in-memory backend. Distributed ownership, safe dirty reattachment and the data
-path remain unfinished. Existing results do not prove machine-loss safety.
+in-memory backend. Same-host dirty-session recovery is tested separately;
+distributed ownership, cloud adapters and the data path remain unfinished.
+Existing results do not prove machine-loss safety.
 
 [Protocol details](design-notes.md) · [Validation evidence](validation.md) ·
 [Existing alternatives](alternatives.md) · [Lab](../README.md)
