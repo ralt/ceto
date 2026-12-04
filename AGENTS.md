@@ -38,5 +38,6 @@ actual evidence.
   never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.
 - `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;
   scope fixture cleanup to exact IDs created by the test.
-- Use small, coherent commits with motivation in their bodies. Do not push or
-  publish further remote changes without explicit user authorization.
+- Work directly on `main` for now; do not create development branches unless the
+  user asks. Use small, coherent, tested commits with motivation in their bodies
+  and push as work proceeds, as authorized by the user.
