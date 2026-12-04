@@ -13,8 +13,9 @@ actual evidence.
 - Ask the user before adding a library. Explain what it replaces, the practical
   benefit, whether it is a runtime or development dependency, and relevant
   transitive dependencies or operational costs. Do not add it until approved.
-- Approved Lisp libraries: Ironclad at runtime, FiveAM for tests, loaded through
-  Quicklisp. Keep test dependencies out of the service's runtime dependency list.
+- Approved Lisp libraries: Ironclad and lisp-binary at runtime, FiveAM for tests,
+  loaded through Quicklisp. Use lisp-binary's Flexi-Streams dependency for bounded
+  in-memory codec streams. Keep test dependencies out of runtime dependencies.
 - Match LOCAL-DISK durability. Flush to the local journal; upload asynchronously.
 - Do not build Ceto-to-Ceto journal replication. Redundancy and disk-loss
   recovery belong to the consumer, initially Ceph.
@@ -23,7 +24,7 @@ actual evidence.
 - Protect disk formats and acknowledged writes before optimizing throughput.
 - Bound dirty data and verify crash recovery; never hide corruption as zeros.
 - RAM must have its own budget, independent of logical volume size and local
-  SSD/journal capacity. Never mirror disk payloads in RAM. Bound indexes, cached
+  SSD/journal capacity. Never retain the whole journal/SSD payload set in RAM. Bound indexes, cached
   payloads, recovery buffers and pending requests separately; stream recovery
   instead of loading the journal into memory. Validate these bounds before
   increasing disk capacity or adding the NBD data path.

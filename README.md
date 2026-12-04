@@ -35,8 +35,8 @@ ZeroFS against the same durability requirements.
 ## Run the persistence tests
 
 Requires Linux, SBCL (tested with 2.5.2), Quicklisp and Python 3. The script loads
-Ironclad for the library and FiveAM for tests through Quicklisp; missing libraries
-may be downloaded. Docker and a kernel NBD device are not needed.
+Ironclad and lisp-binary for the library and FiveAM for tests through Quicklisp.
+Missing libraries may be downloaded. Docker and a kernel NBD device are not needed.
 
 ```sh
 ./scripts/test-lisp.sh
@@ -49,8 +49,9 @@ failed runs. The ASDF registry is isolated to this checkout and caches default t
 `/tmp/ceto-lisp-cache` (override with `CETO_LISP_CACHE`).
 Quicklisp defaults to `~/quicklisp/setup.lisp`; set `CETO_QUICKLISP_SETUP` for
 another installation. The tested distribution is Quicklisp `2024-10-12`, with
-Ironclad 0.61 and FiveAM 1.4.3; dependency versions are not locked yet. FiveAM is
-only a test dependency, so loading the service library does not load it.
+Ironclad 0.61, lisp-binary 1, Flexi-Streams 1.0.20 and FiveAM 1.4.3. Dependency
+versions are not locked yet. FiveAM is only a test dependency, so loading the
+service library does not load it.
 
 With Quicklisp loaded, run tests from a REPL at the repository root:
 

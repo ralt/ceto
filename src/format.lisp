@@ -10,18 +10,6 @@
   "128 random bits; identifiers are opaque, not credentials."
   (ironclad:random-data 16 (ironclad:make-prng :os)))
 
-(defun put-number (buffer offset width value)
-  (unless (typep value `(integer 0 ,(1- (ash 1 (* 8 width)))))
-    (error "Integer does not fit disk field: ~S" value))
-  (ecase width
-    (4 (setf (ironclad:ub32ref/le buffer offset) value))
-    (8 (setf (ironclad:ub64ref/le buffer offset) value))))
-
-(defun get-number (buffer offset width)
-  (ecase width
-    (4 (ironclad:ub32ref/le buffer offset))
-    (8 (ironclad:ub64ref/le buffer offset))))
-
 (defun crc32 (buffer &optional (start 0) (end (length buffer)))
   "IEEE CRC-32: accidental corruption detection, not authentication."
   ;; Ironclad returns the digest in big-endian order; the Ceto disk field stores
@@ -30,25 +18,21 @@
 
 (defun envelope (kind payload)
   ;; CETO, version:u32, kind:u32, payload-length:u32, payload, CRC32:u32.
-  (let ((out (bytes (+ 20 (length payload)))))
-    (replace out #(67 69 84 79))
-    (put-number out 4 4 1)
-    (put-number out 8 4 kind)
-    (put-number out 12 4 (length payload))
-    (replace out payload :start1 16)
-    (put-number out (- (length out) 4) 4 (crc32 out 0 (- (length out) 4)))
-    out))
+  (let ((prefix (concatenate 'octets
+                            (encode-layout (make-envelope-header :kind kind :payload-size (length payload)))
+                            payload)))
+    (concatenate 'octets prefix (encode-layout (make-checksum-layout :value (crc32 prefix))))))
 
 (defun decode-envelope (data kind &optional (maximum 4096))
-  (unless (and (<= 20 (length data) maximum)
-               (equalp (subseq data 0 4) #(67 69 84 79))
-               (= (get-number data 4 4) 1)
-               (= (get-number data 8 4) kind)
-               (= (get-number data 12 4) (- (length data) 20))
-               (= (get-number data (- (length data) 4) 4)
-                  (crc32 data 0 (- (length data) 4))))
-    (fail 'corrupt-state "Invalid or unsupported Ceto record (kind ~D)" kind))
-  (subseq data 16 (- (length data) 4)))
+  (unless (<= 20 (length data) maximum)
+    (fail 'corrupt-state "Binary envelope exceeds its size bound"))
+  (let ((header (decode-layout 'envelope-header (subseq data 0 16)))
+        (checksum (decode-layout 'checksum-layout (subseq data (- (length data) 4)))))
+    (unless (and (= (envelope-header-kind header) kind)
+                 (= (envelope-header-payload-size header) (- (length data) 20))
+                 (= (checksum-layout-value checksum) (crc32 data 0 (- (length data) 4))))
+      (fail 'corrupt-state "Invalid or unsupported Ceto record (kind ~D)" kind))
+    (subseq data 16 (- (length data) 4))))
 
 (defun read-small-file (path)
   (with-open-file (s path :element-type '(unsigned-byte 8))

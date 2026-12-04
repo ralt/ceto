@@ -30,10 +30,7 @@
   (unless (and (= (length volume) 16) (= (length id) 16) (plusp size))
     (error "Invalid cache identity"))
   (validate-geometry size sector-size)
-  (let ((p (bytes 44)))
-    (replace p volume) (replace p id :start1 16) (put-number p 32 8 size)
-    (put-number p 40 4 sector-size)
-    (envelope 1 p)))
+  (encode-record 1 (make-cache-layout :volume volume :cache id :size size :sector sector-size)))
 
 (defun create-cache (directory volume size &key (sector-size 4096))
   "DIRECTORY must already exist and be durably created by its owner."
@@ -52,12 +49,12 @@
   (validate-geometry size sector-size)
   (let* ((directory (truename directory)) (lock (acquire-cache-lock directory)))
     (handler-case
-        (let ((p (decode-envelope (read-small-file (merge-pathnames "identity" directory)) 1)))
-          (unless (and (= (length p) 44) (equalp volume (subseq p 0 16))
-                       (= size (get-number p 32 8)) (= sector-size (get-number p 40 4)))
+        (let ((p (decode-record (read-small-file (merge-pathnames "identity" directory)) 1 'cache-layout)))
+          (unless (and (equalp volume (cache-layout-volume p))
+                       (= size (cache-layout-size p)) (= sector-size (cache-layout-sector p)))
             (fail 'corrupt-state "Cache volume/size mismatch"))
           (%make-cache :directory directory :volume (copy-seq volume)
-                       :id (subseq p 16 32) :size size :sector-size sector-size :lock lock))
+                       :id (cache-layout-cache p) :size size :sector-size sector-size :lock lock))
       (error (e) (close lock) (error e)))))
 
 (defun close-cache (cache)

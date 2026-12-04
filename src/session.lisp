@@ -19,36 +19,20 @@
 (defun owner-record (journal owner)
   (let* ((cache (journal-cache journal))
          (node (funcall *node-id-source*))
-         (path (sb-ext:string-to-octets (namestring (cache-directory cache)) :external-format :utf-8))
-         (p (bytes (+ 84 (length path)))))
+         (path (sb-ext:string-to-octets (namestring (cache-directory cache)) :external-format :utf-8)))
     (unless (and (= (length node) 16) (<= (length path) 2048))
       (fail 'ownership-conflict "Invalid host identity or cache path too long"))
-    (replace p (cache-volume cache)) (replace p (cache-id cache) :start1 16)
-    (replace p (journal-id journal) :start1 32) (replace p owner :start1 48)
-    (replace p node :start1 64) (put-number p 80 4 (length path))
-    (replace p path :start1 84)
-    (envelope 6 p)))
+    (encode-record 6 (make-owner-layout :volume (cache-volume cache) :cache (cache-id cache)
+                                         :generation (journal-id journal) :owner owner :node node
+                                         :length (length path) :path path))))
 
 (defun read-owner-record (journal path)
-  (let* ((p (decode-envelope (read-small-file path) 6))
-         (owner (when (>= (length p) 84) (subseq p 48 64))))
+  (let* ((data (read-small-file path)) (p (decode-record data 6 'owner-layout))
+         (owner (owner-layout-owner p)))
     ;; Re-encoding validates all immutable fields, including host and canonical path.
-    (unless (and owner (equalp (envelope 6 p) (owner-record journal owner)))
+    (unless (equalp data (owner-record journal owner))
       (fail 'ownership-conflict "Owner record does not match host, cache path or journal"))
     owner))
-
-(defun read-session-head (store cache)
-  (multiple-value-bind (data version) (object-read store (volume-key (cache-volume cache)))
-    (unless (and data version) (fail 'corrupt-state "Remote volume head is missing"))
-    (let ((p (decode-envelope data 2)))
-      (unless (and (= (length p) 61)
-                   (equalp (subseq p 0 16) (cache-volume cache))
-                   (= (get-number p 16 8) (cache-size cache))
-                   (= (get-number p 57 4) (cache-sector-size cache))
-                   (member (aref p 24) '(0 1))
-                   (or (= (aref p 24) 1) (every #'zerop (subseq p 25 57))))
-        (fail 'corrupt-state "Invalid remote volume head or geometry"))
-      (values p version))))
 
 (defun open-volume-session (store journal &key (index-entry-limit 65536) (read-concurrency 4))
   "Claim a clean head or resume its exact same-host/cache/journal owner.
@@ -64,8 +48,8 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
       (fail 'ownership-conflict "Cannot attach a journal with unflushed component writes"))
     (let* ((cache (journal-cache journal))
            (path (merge-pathnames "owner" (cache-directory cache))))
-      (multiple-value-bind (head version) (read-session-head store cache)
-        (let* ((dirty (= (aref head 24) 1))
+      (multiple-value-bind (head version) (read-volume-head store cache)
+        (let* ((dirty (= (head-layout-dirty head) 1))
                (owner (if (probe-file path)
                           (read-owner-record journal path)
                           (progn
@@ -77,8 +61,8 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
                               id)))))
           (cond
             (dirty
-             (unless (and (equalp (subseq head 25 41) (cache-id cache))
-                          (equalp (subseq head 41 57) owner))
+             (unless (and (equalp (head-layout-cache head) (cache-id cache))
+                          (equalp (head-layout-owner head) owner))
                (fail 'ownership-conflict "Remote dirty owner does not match local state")))
             (t
              (unless (zerop (journal-sequence journal))

@@ -4,7 +4,8 @@ The `ceto` ASDF system is a Common Lisp library on Linux/SBCL. It is not yet a
 volume service. Run `./scripts/test-lisp.sh` locally; load `ceto.asd` through ASDF
 for REPL inspection. No NBD requests or Ceph writes reach this library yet.
 
-Ironclad provides CRC32, OS random bytes and binary integer access. FiveAM provides
+Ironclad provides CRC32 and OS random bytes. Lisp-binary declares the binary
+layouts, using its Flexi-Streams dependency for bounded in-memory streams. FiveAM provides
 the test suite, assertions, expected-condition checks and fixtures; it is a
 development dependency. Quicklisp loads them for the local harness. Ceto owns the
 record schema, persistence ordering and recovery checks, while SBCL supplies
@@ -84,6 +85,14 @@ All integers are unsigned little-endian. Every record has a 16-byte header:
 IEEE CRC-32 covers the header and payload. This detects accidental corruption;
 it is not cryptographic authentication. Unknown versions/kinds, invalid lengths
 and checksum mismatches fail recovery.
+
+`src/layouts.lisp` declares the envelope and all six payload layouts using
+`defbinary`. Frame/file size checks happen before decoding; variable field
+lengths must fit both their explicit cap and the remaining input before array
+allocation. Decoder errors, including EOF and bad magic, become failed recovery;
+no library restart is used to continue with zero-filled data. CRC validation,
+identity/sequence checks and persistence ordering remain Ceto's responsibility.
+Frozen original fixtures and independent layout vectors protect byte compatibility.
 
 | Kind | Payload fields, in order |
 | --- | --- |

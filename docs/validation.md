@@ -5,11 +5,12 @@ Local runs on 2026-12-04.
 ## Persistence library
 
 Command: `./scripts/test-lisp.sh`, Debian SBCL 2.5.2, Python 3, Linux local
-filesystem, Quicklisp distribution `2024-10-12`: Ironclad 0.61 and FiveAM 1.4.3.
-No running containers. ASDF declares Ironclad as a runtime dependency and FiveAM
+filesystem, Quicklisp distribution `2024-10-12`: Ironclad 0.61, lisp-binary 1,
+Flexi-Streams 1.0.20 and FiveAM 1.4.3.
+No running containers. ASDF declares the codecs as runtime dependencies and FiveAM
 only for `ceto/tests`.
 
-- **1,661 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+- **1,679 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
   version rejection, cache identity mismatch/corruption and exclusive locking.
 - Logical sector geometry persists across reopen. A 512-byte-sector journal
   flushes/replays; invalid geometry and cache/remote sector mismatches fail.
@@ -64,6 +65,11 @@ only for `ceto/tests`.
   being hidden by a RAM payload copy. Streamed replay advances record by record;
   recovery with too small an index cap fails attachment. A single read-buffer
   permit rejects another read while local writes/flushes continue.
+- Eighteen declarative-codec assertions verify exact encoding/decoding of all
+  six layouts against independent Python `struct`/`zlib` byte vectors. Valid-CRC
+  records claiming oversized payloads/paths, insufficient input, and truncated or
+  trailing fixed fields fail decoding. Original pre-library journal fixtures also
+  remain readable. Ceto validates field lengths before lisp-binary allocates arrays.
 - **Twelve separate-process SIGKILL cases passed**: partial uncommitted append,
   journal synced, frontier synced, frontier renamed, directory synced, flush
   acknowledged, and cache-lock exclusion/release after process kill. The parent
@@ -77,8 +83,8 @@ only for `ceto/tests`.
 
 Final run fixtures:
 
-- `artifacts/persistence/32E42337A392D98C81F124CF7923D79A/`
-- `artifacts/crash/d61a4e8e320e443796344f4ded4e81c9/report.json`
+- `artifacts/persistence/2B85A7B30A4E090CA43CA10CAD12F727/`
+- `artifacts/crash/159f737756184892a1d752a6569e5eb2/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash

@@ -28,13 +28,22 @@
 
 (defun volume-head (volume size sector-size &optional cache owner)
   ;; volume:16, size:u64, dirty:u8, cache:16, owner:16, sector-size:u32.
-  (let ((p (bytes 61)))
-    (replace p volume) (put-number p 16 8 size)
-    (put-number p 57 4 sector-size)
-    (when cache
-      (setf (aref p 24) 1)
-      (replace p cache :start1 25) (replace p owner :start1 41))
-    (envelope 2 p)))
+  (encode-record 2 (make-head-layout :volume volume :size size :sector sector-size
+                                    :dirty (if cache 1 0) :cache (or cache (bytes 16))
+                                    :owner (or owner (bytes 16)))))
+
+(defun read-volume-head (store cache)
+  (multiple-value-bind (data version) (object-read store (volume-key (cache-volume cache)))
+    (unless (and data version) (fail 'corrupt-state "Remote volume head is missing"))
+    (let ((p (decode-record data 2 'head-layout)))
+      (unless (and (equalp (head-layout-volume p) (cache-volume cache))
+                   (= (head-layout-size p) (cache-size cache))
+                   (= (head-layout-sector p) (cache-sector-size cache))
+                   (member (head-layout-dirty p) '(0 1))
+                   (or (= (head-layout-dirty p) 1)
+                       (and (every #'zerop (head-layout-cache p)) (every #'zerop (head-layout-owner p)))))
+        (fail 'corrupt-state "Invalid remote volume head or geometry"))
+      (values p version))))
 
 (defun create-volume (store volume size &key (sector-size 4096))
   (validate-geometry size sector-size)
@@ -47,18 +56,11 @@
 All dirty reattachment is currently rejected, including a matching cache.
 This foundation does not yet authorize serving I/O or implement dirty recovery."
   (require-open-cache cache)
-  (multiple-value-bind (data version) (object-read store (volume-key (cache-volume cache)))
-    (unless data (fail 'corrupt-state "Remote volume is missing"))
-    (let ((p (decode-envelope data 2)))
-      (unless (and (= (length p) 61)
-                   (equalp (subseq p 0 16) (cache-volume cache))
-                   (= (get-number p 16 8) (cache-size cache))
-                   (= (get-number p 57 4) (cache-sector-size cache)))
-        (fail 'corrupt-state "Remote volume identity mismatch"))
-      (unless (and (zerop (aref p 24)) (every #'zerop (subseq p 25 57)))
+  (multiple-value-bind (p version) (read-volume-head store cache)
+      (unless (zerop (head-layout-dirty p))
         (fail 'ownership-conflict "Volume requires dirty recovery; takeover is disabled"))
       (let ((owner (new-id)))
         (object-replace store (volume-key (cache-volume cache)) version
                         (volume-head (cache-volume cache) (cache-size cache)
                                      (cache-sector-size cache) (cache-id cache) owner))
-        owner))))
+        owner)))
