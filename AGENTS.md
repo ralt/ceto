@@ -1,0 +1,24 @@
+# Project context
+
+Read `docs/architecture.md` and `README.md`. Consult
+`docs/design-notes.md` when implementing a protocol and `docs/validation.md` for
+actual evidence.
+
+- Preserve Ceph RBD features and replication; work outside the Ceph source tree.
+- Use Common Lisp on SBCL for the native NBD service and provider-neutral
+  object-storage adapters. Support live inspection and operational changes.
+- Match LOCAL-DISK durability. Flush to the local journal; upload asynchronously.
+- Do not build Ceto-to-Ceto journal replication. Redundancy and disk-loss
+  recovery belong to the consumer, initially Ceph.
+- Losing a dirty cache must fail attachment, never silently roll the OSD back
+  to an older remote disk image. Design dirty identity/ownership before the data path.
+- Protect disk formats and acknowledged writes before optimizing throughput.
+- Bound dirty data and verify crash recovery; never hide corruption as zeros.
+- Use seeded stress tests, byte models and meaningful fault tests. Preserve
+  failed fixtures. Containers on one host do not prove machine-loss tolerance.
+- Run the harness and stress tests locally. Do not configure GitHub Actions.
+- The current lab uses sparse files directly. NBD and journals are not implemented.
+- `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;
+  scope fixture cleanup to exact IDs created by the test.
+- Use small, coherent commits with motivation in their bodies. Do not push or
+  publish further remote changes without explicit user authorization.

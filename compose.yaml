@@ -1,0 +1,58 @@
+name: ceto-lab
+
+services:
+  ceph:
+    image: quay.io/ceph/ceph:v19.2.3@sha256:af0c5903e901e329adabe219dfc8d0c3efc1f05102a753902f33ee16c26b6cee
+    entrypoint: ["/bin/bash", "/lab/scripts/ceph-entrypoint.sh"]
+    environment:
+      OSD_SIZE: 8G
+    volumes:
+      - ceph-data:/state
+      - ./scripts:/lab/scripts:ro
+    healthcheck:
+      test: ["CMD", "python3", "/lab/scripts/ceph-health.py"]
+      interval: 3s
+      timeout: 10s
+      retries: 60
+      start_period: 30s
+    stop_grace_period: 45s
+
+  s3mock:
+    build:
+      context: .
+      dockerfile: docker/tools.Dockerfile
+    image: ceto-lab-tools:dev
+    command: [moto_server, -H, 0.0.0.0, -p, "5000"]
+    ports:
+      - "127.0.0.1:19000:5000"
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.35.0@sha256:647c63a91102a9d8e8000aab803436e1fc85fbb285e7ce830a82ee5d6661cf37
+    command: azurite-blob --blobHost 0.0.0.0 --location /data --disableTelemetry
+    environment:
+      AZURITE_ACCOUNTS: "ceto:b2JqZWN0YmQtbGFiLXN0b3JhZ2Uta2V5LWRldmVsb3BtZW50LW9ubHk="
+    ports:
+      - "127.0.0.1:11000:10000"
+    volumes:
+      - azurite-data:/data
+
+  tools:
+    image: ceto-lab-tools:dev
+    profiles: [tools]
+    build:
+      context: .
+      dockerfile: docker/tools.Dockerfile
+    volumes:
+      - ./scripts:/lab/scripts:ro
+    environment:
+      S3_ENDPOINT: http://s3mock:5000
+      S3_ACCESS_KEY: ceto-lab
+      S3_SECRET_KEY: ceto-development-only
+      AZURE_ENDPOINT: http://azurite:10000/ceto
+      AZURE_ACCOUNT: ceto
+      AZURE_KEY: "b2JqZWN0YmQtbGFiLXN0b3JhZ2Uta2V5LWRldmVsb3BtZW50LW9ubHk="
+    entrypoint: [python, /lab/scripts/storage-smoke.py]
+
+volumes:
+  ceph-data:
+  azurite-data:
