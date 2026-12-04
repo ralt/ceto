@@ -1,6 +1,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (defpackage #:ceto
   (:use #:cl)
+  (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams))
   (:export #:storage-error #:corrupt-state #:ownership-conflict #:capacity-exhausted
            #:new-id #:create-cache #:open-cache #:close-cache
            #:cache-volume #:cache-id #:cache-size #:cache-sector-size

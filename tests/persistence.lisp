@@ -1,6 +1,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (defpackage #:ceto/tests
   (:use #:cl #:fiveam)
+  (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams))
   (:import-from #:ceto
    #:new-id #:bytes #:octets #:crc32 #:envelope #:decode-envelope
    #:read-small-file #:replace-durable-file #:*persistence-hook*
@@ -50,7 +51,7 @@
     (is (equalp (decode-envelope e 99) (bytes 8)))
     (signals corrupt-state (decode-envelope e 98))
     (setf (aref e 4) 2)
-    (setf (ironclad:ub32ref/le e (- (length e) 4)) (crc32 e 0 (- (length e) 4)))
+    (setf (ic:ub32ref/le e (- (length e) 4)) (crc32 e 0 (- (length e) 4)))
     (signals corrupt-state (decode-envelope e 99)))
   (loop for n below 20 do (signals corrupt-state (decode-envelope (bytes n) 1))))
 
@@ -61,8 +62,8 @@
     (dolist (name '("identity" "journal" "frontier"))
       (uiop:copy-file (merge-pathnames name source) (merge-pathnames name dir)))
     (let* ((identity (decode-envelope (read-small-file (merge-pathnames "identity" dir)) 1))
-           (c (open-cache dir (subseq identity 0 16) (ironclad:ub64ref/le identity 32)
-                          :sector-size (ironclad:ub32ref/le identity 40))))
+           (c (open-cache dir (subseq identity 0 16) (ic:ub64ref/le identity 32)
+                          :sector-size (ic:ub32ref/le identity 40))))
       (unwind-protect
            (progn
              (let ((image (recover-image c)))

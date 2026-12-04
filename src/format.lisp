@@ -8,13 +8,13 @@
 
 (defun new-id ()
   "128 random bits; identifiers are opaque, not credentials."
-  (ironclad:random-data 16 (ironclad:make-prng :os)))
+  (ic:random-data 16 (ic:make-prng :os)))
 
 (defun crc32 (buffer &optional (start 0) (end (length buffer)))
   "IEEE CRC-32: accidental corruption detection, not authentication."
   ;; Ironclad returns the digest in big-endian order; the Ceto disk field stores
   ;; that numeric checksum little-endian. Keep the existing format unchanged.
-  (ironclad:ub32ref/be (ironclad:digest-sequence :crc32 buffer :start start :end end) 0))
+  (ic:ub32ref/be (ic:digest-sequence :crc32 buffer :start start :end end) 0))
 
 (defun envelope (kind payload)
   ;; CETO, version:u32, kind:u32, payload-length:u32, payload, CRC32:u32.

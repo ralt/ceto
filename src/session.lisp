@@ -10,7 +10,7 @@
     (let ((line (read-line s)))
       (unless (and (= (length line) 32) (every (lambda (c) (digit-char-p c 16)) line))
         (fail 'ownership-conflict "Missing or invalid Linux machine identity"))
-      (let ((id (ironclad:hex-string-to-byte-array line)))
+      (let ((id (ic:hex-string-to-byte-array line)))
         (when (every #'zerop id) (fail 'ownership-conflict "Empty Linux machine identity"))
         id))))
 
