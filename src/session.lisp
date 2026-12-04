@@ -2,7 +2,7 @@
 (in-package #:ceto)
 
 (defstruct (volume-session (:constructor %make-volume-session))
-  journal owner (active t) (mutex (sb-thread:make-mutex :name "volume session")))
+  journal owner overlay (active t) (mutex (sb-thread:make-mutex :name "volume session")))
 
 (defun local-node-id ()
   "Unique Linux host identity. Cloned hosts must have distinct machine IDs."
@@ -89,7 +89,8 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
                              (volume-head (cache-volume cache) (cache-size cache)
                                           (cache-sector-size cache) (cache-id cache) owner))
              (boundary :dirty-marker-published)))
-          (let ((session (%make-volume-session :journal journal :owner owner)))
+          (let ((session (%make-volume-session :journal journal :owner owner
+                                               :overlay (recover-overlay journal))))
             (setf (journal-session journal) session)
             session))))))
 
@@ -97,21 +98,66 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
   (unless (and (volume-session-active session)
                (eq (journal-session (volume-session-journal session)) session))
     (fail 'ownership-conflict "Volume session is closed"))
-  (require-healthy-journal (volume-session-journal session)))
+  (require-healthy-journal (volume-session-journal session))
+  (unless (= (overlay-sequence (volume-session-overlay session))
+             (journal-sequence (volume-session-journal session)))
+    (setf (journal-failed (volume-session-journal session)) t)
+    (fail 'corrupt-state "Session overlay no longer matches journal")))
+
+(defun validate-session-range (session offset length)
+  (let* ((cache (journal-cache (volume-session-journal session)))
+         (sector (cache-sector-size cache)))
+    (unless (and (typep offset '(integer 0 *))
+                 (typep length `(integer 1 ,+maximum-write-size+))
+                 (zerop (mod offset sector)) (zerop (mod length sector))
+                 (<= (+ offset length) (cache-size cache)))
+      (fail 'storage-error "Invalid volume range, logical-sector alignment or request length"))))
 
 (defun session-write (session offset data)
   (sb-thread:with-mutex ((volume-session-mutex session))
     (require-active-session session)
-    (let ((sector (cache-sector-size (journal-cache (volume-session-journal session)))))
-      (unless (and (typep offset '(integer 0 *)) (typep data 'octets)
-                   (zerop (mod offset sector)) (zerop (mod (length data) sector)))
-        (fail 'storage-error "Volume write is not aligned to logical sectors")))
-    (append-write (volume-session-journal session) offset data)))
+    (unless (typep data 'octets) (fail 'storage-error "Volume write requires octets"))
+    (validate-session-range session offset (length data))
+    (let* ((journal (volume-session-journal session))
+           (overlay (volume-session-overlay session))
+           ;; Keep the journal and overlay independent of caller-owned buffers.
+           (payload (copy-seq data))
+           (pieces (prepare-overlay-write overlay offset payload))
+           (*journal-writer* session)
+           (sequence (append-write journal offset payload)))
+      (handler-case
+          (progn
+            (boundary :write-appended)
+            (apply-overlay-write overlay pieces sequence)
+            (boundary :overlay-published)
+            sequence)
+        (error (e)
+          ;; An append without a complete visible overlay must never be acknowledged.
+          (setf (journal-failed journal) t)
+          (error e))))))
+
+(defun session-read (session offset length)
+  "Return a private aligned read, linearized when its overlay view is captured.
+Backing I/O happens outside the session mutex. An in-flight read may complete
+after session close, but always uses its captured immutable backing generation."
+  (multiple-value-bind (output holes backing)
+      (sb-thread:with-mutex ((volume-session-mutex session))
+        (require-active-session session)
+        (validate-session-range session offset length)
+        (let ((overlay (volume-session-overlay session)))
+          (handler-case
+              (multiple-value-bind (output holes) (snapshot-overlay-read overlay offset length)
+                (values output holes (overlay-backing overlay)))
+            (corrupt-state (e)
+              (setf (journal-failed (volume-session-journal session)) t)
+              (error e)))))
+    (complete-overlay-read backing offset output holes)))
 
 (defun session-flush (session)
   (sb-thread:with-mutex ((volume-session-mutex session))
     (require-active-session session)
-    (flush-journal (volume-session-journal session))))
+    (let ((*journal-writer* session))
+      (flush-journal (volume-session-journal session)))))
 
 (defun close-volume-session (session)
   "Close the journal without clearing its dirty marker or implicitly flushing."

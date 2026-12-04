@@ -9,7 +9,7 @@ filesystem, Quicklisp distribution `2024-10-12`: Ironclad 0.61 and FiveAM 1.4.3.
 No running containers. ASDF declares Ironclad as a runtime dependency and FiveAM
 only for `ceto/tests`.
 
-- **169 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+- **1,645 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
   version rejection, cache identity mismatch/corruption and exclusive locking.
 - Logical sector geometry persists across reopen. A 512-byte-sector journal
   flushes/replays; invalid geometry and cache/remote sector mismatches fail.
@@ -43,20 +43,35 @@ only for `ceto/tests`.
 - Loading `ceto` alone leaves FiveAM unloaded. The named geometry test runs twice
   in the same Lisp process, passing nine checks each time with distinct retained
   fixture directories. Failed FiveAM results make the ASDF/script run exit nonzero.
-- **Nine separate-process SIGKILL cases passed**: partial uncommitted append,
+- The overlay adds 1,476 checks: accepted-write visibility, overlapping sectors,
+  private input/output buffers, invalid ranges, guarded raw journal writes,
+  incompatible recovery records, and malformed cached sectors failing as errors.
+  Publication faults poison the session until recovery, preserving the previous
+  successful flush. Synthetic backing tests reject missing/short/unknown replies
+  and propagate outages; only explicit holes become zeros.
+- Seed `20261204`: another 700 session operations at each of 512-byte and 4 KiB
+  sector geometry, with byte-varying writes, checked reads, flushes and 22 total
+  reopen/full-model comparisons. Accepted and durable models remain separate;
+  an unflushed tail is discarded on reopen. Expected models and RNG progress are
+  retained. This is a correctness workload, not a performance benchmark.
+- A semaphore-controlled backing read blocks while a concurrent write and local
+  flush complete. The original read returns its captured older view; later reads
+  see the new write. Fully covered reads succeed with the test backing offline.
+- **Twelve separate-process SIGKILL cases passed**: partial uncommitted append,
   journal synced, frontier synced, frontier renamed, directory synced, flush
   acknowledged, and cache-lock exclusion/release after process kill. The parent
   waits for an explicit boundary receipt before killing the child. Recovery
   preserves all acknowledged bytes; unacknowledged writes follow the observed
-  atomic rename boundary on this filesystem. Two additional cases use the session
-  API, kill after journal sync or after acknowledged flush, then reattach and
-  verify bytes in a fresh process. Their remote dirty head is a frozen test
+  atomic rename boundary on this filesystem. Five additional cases use the session
+  API, killing after append, overlay publication, write acknowledgement, journal
+  sync or acknowledged flush. They reattach and read through the rebuilt overlay
+  in a fresh process. Their remote dirty head is a frozen test
   oracle imported into a memory backend, not a durable cloud adapter.
 
 Final run fixtures:
 
-- `artifacts/persistence/6231DA3FC4818302DCE4C17924E552C6/`
-- `artifacts/crash/f1b878f9b1224e33bf84975ff3b7cd2b/report.json`
+- `artifacts/persistence/2918D87ACA1F6FBC71855A2623D1F8D6/`
+- `artifacts/crash/954981c355c7441c9c5dc7bc67860a85/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash

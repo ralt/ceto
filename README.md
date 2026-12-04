@@ -15,7 +15,8 @@ the surviving replicas. Ceto preserves RBD, snapshots and clones too.
 
 **Current state:** a Common Lisp persistence library and a real BlueStore/RBD
 baseline lab. The library implements local identities, exclusive cache locking,
-checksummed journal records and flush/replay. The dirty-marker interface has an
+checksummed journal records, flush/replay and coherent reads of accepted writes.
+The dirty-marker interface has an
 in-memory test backend. Sessions can resume a matching dirty journal on the same
 host and cache path; cross-host takeover and distributed fencing are unsupported.
 NBD and an object-backed disk are not implemented yet. See the

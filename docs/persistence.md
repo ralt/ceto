@@ -72,7 +72,8 @@ those requires a separate fencing design before another writer can be admitted.
 
 `mark-dirty` remains a low-level clean-claim probe without a local owner record;
 its claims cannot be resumed by the session API. New service code should use
-`open-volume-session`, `session-write`, `session-flush` and `close-volume-session`.
+`open-volume-session`, `session-write`, `session-read`, `session-flush` and
+`close-volume-session`.
 The memory backend and static head-oracle crash fixtures do not establish cloud
 provider durability or network partition safety.
 
@@ -160,10 +161,47 @@ fails closed if surviving metadata is torn. SIGKILL tests exercise process
 failure on the current filesystem, not torn device writes or loss of volatile
 device caches. Power-loss validation remains separate work.
 
+## Read overlay
+
+Each session keeps the newest accepted payload for each logical sector in a
+Common Lisp hash table. Writes copy caller data, append the journal, then update
+the overlay before returning success. A failure between append and publication
+poisons the journal; no subsequent read or flush may use that incomplete view.
+Raw append/flush operations on attached journals are rejected so they cannot
+bypass the overlay. Recovery validates the durable journal and rebuilds the
+overlay in sequence; unaligned records fail volume attachment.
+
+`session-read` validates range, alignment and the 1 MiB request limit before
+allocation. Under the session mutex it copies local sectors into a private
+response buffer and records contiguous gaps. It then releases the mutex and
+reads those gaps from an immutable backing generation. A concurrent write cannot
+change this captured view, and backing I/O does not hold up local writes/flushes.
+A read already in flight may complete after close. Neither callers' input
+mutations nor mutations of returned buffers affect the stored view.
+
+The internal backing interface returns either exactly the requested bytes with
+`:data`, or `nil :hole` for a range explicitly known to be unallocated. Missing,
+short, malformed or failed reads are errors, never implicit holes. Fully covered
+local reads need no backing request. Invalid local cache payloads fail the read
+and poison the journal instead of leaving zero-filled bytes in the response.
+
+Current head records have no published remote data, so sessions use an explicitly
+empty backing generation. Synthetic backing implementations exercise mixed
+local/base reads and failures in tests. Production backing adapters cannot be
+plugged into session attachment yet: they first need published immutable mapping
+and generation identities bound to the authoritative head.
+
+This first overlay holds dirty payloads in RAM. Retained payload bytes are bounded
+by unreclaimed journal payload bytes (default journal budget: 64 MiB), with extra
+hash-table and replay overhead. Raising the journal budget also raises potential
+RAM use. It allocates no payloads for untouched logical capacity. SSD-backed
+payload eviction and an independent RAM-cache policy remain future work; the
+overlay is not a production cache sizing or performance result.
+
 ## Remaining before writable volumes
 
 Distributed fencing/ownership transfer; durable cloud adapters and real-network
-ambiguous-request reconciliation; coherent read overlay and NBD;
+ambiguous-request reconciliation; NBD;
 physical space reservation, reclamation and watermarks; asynchronous upload and
 safe clean detach. The journal currently grows until its budget is exhausted.
 These are prerequisites for integrating it beneath BlueStore.

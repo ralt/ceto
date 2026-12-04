@@ -8,7 +8,7 @@
            #:create-volume #:mark-dirty
            #:open-journal #:append-write #:flush-journal #:replay-journal
            #:close-journal #:journal-used #:journal-durable-sequence
-           #:open-volume-session #:session-write #:session-flush #:close-volume-session))
+           #:open-volume-session #:session-write #:session-read #:session-flush #:close-volume-session))
 (in-package #:ceto)
 
 (define-condition storage-error (error)

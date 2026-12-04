@@ -73,7 +73,7 @@ try:
               lambda: run("probe-lock", directory, "partial-tail"))
     assert b"VERIFIED" in run("verify", directory, "partial-tail")
     REPORT["cases"].append({"point": "lock-exclusion-and-release-on-kill", "passed": True})
-    for point in ("journal-synced", "acknowledged"):
+    for point in ("write-appended", "overlay-published", "accepted", "journal-synced", "acknowledged"):
         directory = FIXTURES / f"session-{point}"
         directory.mkdir()
         run("session-prepare", directory, point)

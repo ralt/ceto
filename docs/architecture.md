@@ -88,9 +88,10 @@ A sparse-file Ceph lab exists. Separate SBCL/NBD and object-storage prototypes
 passed [feasibility checks](validation.md#sbcl-service-evaluation); the Ceto
 volume service is not implemented. A [persistence library](persistence.md) now
 implements identity files, local locking, bounded journal append and flush/replay,
-with seeded byte-model and process-kill tests. Remote marker tests use an
+plus a coherent local read overlay with seeded byte-model and process-kill tests.
+Remote marker tests use an
 in-memory backend. Same-host dirty-session recovery is tested separately;
-distributed ownership, cloud adapters and the data path remain unfinished.
+distributed ownership, cloud adapters and NBD remain unfinished.
 Existing results do not prove machine-loss safety.
 
 [Protocol details](design-notes.md) · [Validation evidence](validation.md) ·

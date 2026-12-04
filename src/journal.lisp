@@ -3,6 +3,7 @@
 
 (defconstant +journal-header-size+ 80)
 (defconstant +maximum-write-size+ (* 1024 1024))
+(defvar *journal-writer* nil "Session authorized to append/flush an attached journal.")
 (defstruct (journal (:constructor %make-journal))
   cache stream id budget (used +journal-header-size+) (sequence 0)
   (durable-sequence 0) (durable-end +journal-header-size+) failed session
@@ -113,9 +114,14 @@ This is a persistence component, not yet an attached writable volume."
                (journal-stream j) (not (journal-failed j)))
     (fail 'storage-error "Journal is closed or failed; reopen for recovery")))
 
+(defun require-journal-writer (j)
+  (when (and (journal-session j) (not (eq *journal-writer* (journal-session j))))
+    (fail 'ownership-conflict "Use the attached session to write or flush its journal")))
+
 (defun append-write (j offset data)
   (sb-thread:with-mutex ((journal-mutex j))
     (require-healthy-journal j)
+    (require-journal-writer j)
     (unless (and (typep data 'octets) (<= 1 (length data) +maximum-write-size+)
                  (typep offset '(integer 0 18446744073709551615))
                  (<= (+ offset (length data)) (cache-size (journal-cache j))))
@@ -137,6 +143,7 @@ This is a persistence component, not yet an attached writable volume."
 (defun flush-journal (j)
   (sb-thread:with-mutex ((journal-mutex j))
     (require-healthy-journal j)
+    (require-journal-writer j)
     (handler-case
         (progn
           (finish-output (journal-stream j))

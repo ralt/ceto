@@ -11,6 +11,7 @@
                (:file "src/cache")
                (:file "src/store")
                (:file "src/journal")
+               (:file "src/overlay")
                (:file "src/session")))
 
 (asdf:defsystem "ceto/tests"
@@ -18,7 +19,7 @@
   :license "GPL-3.0-only"
   :depends-on ("ceto" (:version "fiveam" "1.4.3"))
   :serial t
-  :components ((:file "tests/persistence") (:file "tests/session"))
+  :components ((:file "tests/persistence") (:file "tests/session") (:file "tests/overlay"))
   :perform (test-op (operation component)
              (declare (ignore operation component))
              (unless (uiop:symbol-call :ceto/tests :run-tests)
