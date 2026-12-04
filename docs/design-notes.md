@@ -2,6 +2,8 @@
 
 Read the short [architecture](architecture.md) first. These are implementation
 constraints, not a finished protocol or claims about code that already exists.
+The [persistence protocol](persistence.md) distinguishes the implemented local
+format and metadata transition from the remaining ownership and service work.
 
 ## Design choices
 
@@ -69,6 +71,12 @@ The reference Ceph checkout uses 4 KiB backend alignment by default, but writes
 may span many blocks. The kernel can split/merge requests. An NBD write boundary
 is not an S3/Azure object boundary. Protect BlueStore's block, DB and WAL together
 initially; do not put required metadata on separately unprotected storage.
+
+Persist logical sector size as volume identity (4 KiB default; configurable per
+volume), and require cache, journal and remote geometry to agree. It is separate
+from the journal's 1 MiB record-data cap and future remote chunk sizes. NBD must
+negotiate and enforce minimum alignment, preferred size and maximum payload;
+the internal journal's byte-range interface is not an NBD alignment policy.
 
 ## Local journal and read overlay
 

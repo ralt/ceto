@@ -7,6 +7,14 @@ actual evidence.
 - Preserve Ceph RBD features and replication; work outside the Ceph source tree.
 - Use Common Lisp on SBCL for the native NBD service and provider-neutral
   object-storage adapters. Support live inspection and operational changes.
+- Rely on the ecosystem: look for established libraries and existing tools
+  before writing supporting infrastructure ourselves. Prefer reuse when it
+  fits the required behaviour; own Ceto's storage protocol and durability rules.
+- Ask the user before adding a library. Explain what it replaces, the practical
+  benefit, whether it is a runtime or development dependency, and relevant
+  transitive dependencies or operational costs. Do not add it until approved.
+- Approved Lisp libraries: Ironclad at runtime, FiveAM for tests, loaded through
+  Quicklisp. Keep test dependencies out of the service's runtime dependency list.
 - Match LOCAL-DISK durability. Flush to the local journal; upload asynchronously.
 - Do not build Ceto-to-Ceto journal replication. Redundancy and disk-loss
   recovery belong to the consumer, initially Ceph.
@@ -17,7 +25,9 @@ actual evidence.
 - Use seeded stress tests, byte models and meaningful fault tests. Preserve
   failed fixtures. Containers on one host do not prove machine-loss tolerance.
 - Run the harness and stress tests locally. Do not configure GitHub Actions.
-- The current lab uses sparse files directly. NBD and journals are not implemented.
+- The current lab uses sparse files directly. The Lisp persistence library has
+  a journal and an in-memory object-store test backend; NBD, cloud adapters and
+  distributed writer fencing are not implemented. See `docs/persistence.md`.
 - `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;
   scope fixture cleanup to exact IDs created by the test.
 - Use small, coherent commits with motivation in their bodies. Do not push or

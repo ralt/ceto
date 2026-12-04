@@ -2,6 +2,58 @@
 
 Local runs on 2026-12-04.
 
+## Persistence library
+
+Command: `./scripts/test-lisp.sh`, Debian SBCL 2.5.2, Python 3, Linux local
+filesystem, Quicklisp distribution `2024-10-12`: Ironclad 0.61 and FiveAM 1.4.3.
+No running containers. ASDF declares Ironclad as a runtime dependency and FiveAM
+only for `ceto/tests`.
+
+- **131 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+  version rejection, cache identity mismatch/corruption and exclusive locking.
+- Logical sector geometry persists across reopen. A 512-byte-sector journal
+  flushes/replays; invalid geometry and cache/remote sector mismatches fail.
+- Conditional create/update rejects stale versions; 16 concurrent conditional
+  creates produce one winner. A dirty marker refuses same-cache and fresh-cache
+  claims. These tests use an in-memory object store, not a cloud provider.
+- Journal budget includes framing and repeated writes; a capacity rejection
+  leaves previously accepted writes flushable. There is no reclamation yet.
+- Seed `20261204`: 1,500 overlapping writes to a 16 KiB byte model, with 42
+  flush/reopen/full-model comparisons. Expected bytes and model progress are
+  saved before verification; fixtures remain available on failure.
+- Corruption inside the committed prefix, a truncated committed record, corrupt
+  or missing frontier, and a valid-checksum frontier with another journal
+  generation fail open. A partial tail beyond the validated frontier is removed.
+- Injected errors after journal sync, frontier-file sync, frontier rename and
+  directory sync poison the open journal; reopening recovers a whole boundary
+  and preserves the earlier successful flush.
+- Corruption discovered during live replay applies no callbacks and poisons
+  the journal, preventing later writes/flushes from acknowledging more data.
+- Frozen pre-Ironclad identity, journal and frontier files replay correctly;
+  appending and flushing a new record preserves that existing version-1 state.
+  Four compatibility assertions supplement the original 127 checks.
+- Loading `ceto` alone leaves FiveAM unloaded. The named geometry test runs twice
+  in the same Lisp process, passing nine checks each time with distinct retained
+  fixture directories. Failed FiveAM results make the ASDF/script run exit nonzero.
+- **Seven separate-process SIGKILL cases passed**: partial uncommitted append,
+  journal synced, frontier synced, frontier renamed, directory synced, flush
+  acknowledged, and cache-lock exclusion/release after process kill. The parent
+  waits for an explicit boundary receipt before killing the child. Recovery
+  preserves all acknowledged bytes; unacknowledged writes follow the observed
+  atomic rename boundary on this filesystem.
+
+Final run fixtures:
+
+- `artifacts/persistence/7907AE33E99FAC1A7DA6D50E34F89DAE/`
+- `artifacts/crash/5badcf53c3df47ae9ced8afaa99e5ae4/report.json`
+
+All fixtures, including intentional corruption and interrupted-flush files, are
+retained locally. This validates the standalone component and process-crash
+ordering. It does **not** prove power-loss/device-cache behaviour, real ENOSPC
+space reservation, network ambiguity handling, distributed fencing, safe dirty
+reattachment, NBD conformance, asynchronous upload or database performance.
+Those paths are unfinished; [the protocol](persistence.md) lists the boundaries.
+
 ## Ceph baseline
 
 - Shell syntax, Python compilation and Docker Compose configuration checks.
@@ -28,10 +80,11 @@ snapshot/clone checks). Those earlier reports retain the provisional project nam
 
 ### Scope
 
-This validates the baseline and test harness. Ceto's NBD service, local journal,
-uploader, dirty-cache-loss detection and object-backed BlueStore are NOT yet
-implemented. No crash-during-write, power-loss, actual disk-loss, cloud-provider
-durability or physical multi-host failure guarantee has been tested. Restart
+This validates the baseline and test harness, independently of the persistence
+library above. It does not exercise a Ceto NBD service, journal, uploader,
+dirty-cache-loss detection or object-backed BlueStore. No power-loss, actual
+disk-loss, cloud-provider durability or physical multi-host failure guarantee
+has been tested. Restart
 stress is orderly process restart on retained disks.
 
 Moto is an in-memory S3 API emulator, not durable storage. Azurite persists to a

@@ -52,9 +52,11 @@ dirty marker tied to the volume and cache identity. This is a prerequisite for
 a write-back session, not a remote request per flush. Missing required local state
 must fail attachment; Ceph then needs an explicit OSD replacement/rebuild.
 
-Each volume needs one fenced writer. Exact fencing, marker transitions and
-journal recovery remain to design. Missing or corrupt committed bytes must
-produce errors, never fabricated zeros. Reclaim journal records only after
+Each volume needs one fenced writer. The first library implements a local cache
+lock, clean-to-dirty conditional publication and journal recovery. It rejects all
+dirty reattachment; distributed fencing and safe resume remain to implement.
+Missing or corrupt committed bytes must produce errors, never fabricated zeros.
+Reclaim journal records only after
 publishing their remote payloads and recovery metadata safely.
 
 ## Capacity and operating costs
@@ -83,9 +85,11 @@ formats and durability rules remain explicit, versioned contracts.
 
 A sparse-file Ceph lab exists. Separate SBCL/NBD and object-storage prototypes
 passed [feasibility checks](validation.md#sbcl-service-evaluation); the Ceto
-volume service is not implemented. Identity, fencing, dirty markers and journal
-recovery come first, followed by seeded byte-model and fault tests before Ceph
-integration. Existing results do not prove Ceto durability or machine-loss safety.
+volume service is not implemented. A [persistence library](persistence.md) now
+implements identity files, local locking, bounded journal append and flush/replay,
+with seeded byte-model and process-kill tests. Remote marker tests use an
+in-memory backend. Distributed ownership, safe dirty reattachment and the data
+path remain unfinished. Existing results do not prove machine-loss safety.
 
 [Protocol details](design-notes.md) · [Validation evidence](validation.md) ·
 [Existing alternatives](alternatives.md) · [Lab](../README.md)

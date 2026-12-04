@@ -2,7 +2,9 @@
 
 These tests currently exercise real RBD and BlueStore on sparse files. They are
 the regression baseline for plugging ceto in later. They do not yet test
-NBD, local journal crash recovery, object-backed volumes, or independent-machine loss.
+NBD, object-backed volumes, or independent-machine loss. The separate
+`./scripts/test-lisp.sh` suite now exercises the local persistence library;
+see [its protocol and limits](persistence.md) and [recorded evidence](validation.md).
 
 ## Random I/O with an integrity oracle
 
@@ -78,7 +80,10 @@ docker compose cp ceph:/state/stress ./artifacts
 Set `STRESS_KEEP=1` to preserve successful fixtures too. They consume real space;
 clean them before accumulating many runs. No test sweeps unrelated pool contents.
 
-## Tests to add with the implementation
+## Integration tests to add
+
+Some cases now run against the standalone persistence library. Repeat them
+through the NBD and Ceph layers as those implementations become available.
 
 - Kill the NBD process after local persistence but before its reply.
 - Tear an append or corrupt a committed record; reject unsafe recovery.
@@ -90,3 +95,37 @@ clean them before accumulating many runs. No test sweeps unrelated pool contents
 - Fill the journal under a remote outage; exercise bounded backpressure.
 - Attempt concurrent owners; verify fencing prevents stale acknowledgements.
 - Run RBD stress with scrub/backfill traffic and observe cache admission.
+
+## Database performance comparison to add
+
+Use PostgreSQL or MariaDB with an application transaction workload: reads with
+hot records, index lookups, inserts and updates, and normal durable commits.
+Prefer an application replay or documented application fixture with a realistic
+query mix and access skew. Generic database benchmark presets can supplement
+that fixture, but are not evidence that an application's access pattern matches.
+Uniform random disk reads remain a useful stress bound, not our headline
+application benchmark. No performance comparison has been run yet.
+
+Compare identical database versions, schemas, datasets, transaction sequences,
+durability settings, filesystem, CPU and memory on native disk and on Ceto.
+Keep database buffers and OS page-cache conditions controlled and report them;
+a database served entirely from RAM says little about either disk. For Ceph,
+compare the same replicated RBD setup with native OSD disks and Ceto-backed OSD
+disks. Do not mix a raw local-disk baseline with a replicated Ceph treatment.
+
+Test both of these regimes, with cold-start and warm runs in each:
+
+- Active pages fit in Ceto's available cache, while still requiring disk I/O
+  beyond the database/OS memory caches. The total volume may be much larger.
+- Active pages exceed the cache. Increase the ratio in recorded steps and
+  measure the penalty and upload/backpressure behaviour as locality decreases.
+
+Record total dataset size separately from measured active pages, local SSD
+capacity, dirty-data budget and memory. Repeat the same workload and load levels;
+report transactions/second, commit/transaction p50/p95/p99 latency, errors, cache
+hits, cold reads, dirty lag, time blocked in admission, CPU, and remote bytes and
+requests. Include steady runs long enough to expose the sustained upload limit,
+plus bursts and recovery after bursts. Avoid reporting a short run that merely
+fills the dirty journal as sustainable throughput. Retain SQL/workload seeds,
+configuration, byte/request counters and latency distributions so the comparison
+can be reproduced locally. Correctness/recovery gates must pass before timing.

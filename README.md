@@ -13,10 +13,12 @@ Ceph BlueStore is the first use case. Ceph replicates writes across OSDs, so if
 a local SSD fails before its writes reach object storage, Ceph can recover from
 the surviving replicas. Ceto preserves RBD, snapshots and clones too.
 
-**Current state:** architecture and a real BlueStore/RBD baseline lab. The NBD
-service, local journal and object-backed disk are not implemented yet.
-The planned service uses Common Lisp on SBCL, with a native NBD server and
-provider-neutral storage adapters. See the [feasibility results](docs/validation.md#sbcl-service-evaluation).
+**Current state:** a Common Lisp persistence library and a real BlueStore/RBD
+baseline lab. The library implements local identities, exclusive cache locking,
+checksummed journal records and flush/replay. The dirty-marker interface has an
+in-memory test backend; distributed fencing and dirty reattachment are unfinished.
+NBD and an object-backed disk are not implemented yet. See the
+[persistence protocol](docs/persistence.md) and [validation results](docs/validation.md).
 
 **Durability:** local SSD persistence on flush; asynchronous remote uploads.
 Losing a dirty local disk fails the volume; redundancy and recovery belong to
@@ -27,6 +29,38 @@ Read [the architecture](docs/architecture.md) for the design and tradeoffs, and
 [the design notes](docs/design-notes.md) for protocol constraints and milestones.
 The [alternatives comparison](docs/alternatives.md) covers s3backer, GlideFS and
 ZeroFS against the same durability requirements.
+
+## Run the persistence tests
+
+Requires Linux, SBCL (tested with 2.5.2), Quicklisp and Python 3. The script loads
+Ironclad for the library and FiveAM for tests through Quicklisp; missing libraries
+may be downloaded. Docker and a kernel NBD device are not needed.
+
+```sh
+./scripts/test-lisp.sh
+```
+
+This runs seeded byte-model, corruption, capacity and ownership tests, followed
+by separate-process SIGKILL tests at persistence boundaries. Fixtures and reports
+are retained under `artifacts/persistence/` and `artifacts/crash/`, including
+failed runs. The ASDF registry is isolated to this checkout and caches default to
+`/tmp/ceto-lisp-cache` (override with `CETO_LISP_CACHE`).
+Quicklisp defaults to `~/quicklisp/setup.lisp`; set `CETO_QUICKLISP_SETUP` for
+another installation. The tested distribution is Quicklisp `2024-10-12`, with
+Ironclad 0.61 and FiveAM 1.4.3; dependency versions are not locked yet. FiveAM is
+only a test dependency, so loading the service library does not load it.
+
+With Quicklisp loaded, run tests from a REPL at the repository root:
+
+```lisp
+(asdf:load-asd (truename "ceto.asd"))
+(ql:quickload :ceto/tests)
+(asdf:test-system :ceto)
+(fiveam:run! 'ceto/tests::geometry) ; or any named test, with fresh retained fixtures
+```
+
+The ASDF test operation runs the FiveAM suite. The shell command also runs the
+separate Python-controlled SIGKILL tests.
 
 ## Run the development lab
 
@@ -88,9 +122,13 @@ Ceph and the emulators currently run independently. No RBD data is uploaded to
 either emulator. Future integration tests will replace the sparse-file backing
 with NBD devices supplied by ceto.
 
-The first implementation milestone is volume identity, writer fencing, dirty
-markers and journal recovery. The evaluation prototypes are separate from the
-lab; no Ceto service implementation ships here yet.
+The first implementation milestone is in progress: volume identity, writer
+fencing, dirty markers and journal recovery. The persistence library is separate
+from both the evaluation prototypes and the Ceph lab; no Ceto service runs yet.
 
 See [stress testing](docs/stress-testing.md) for seeds, longer runs, failure
 fixtures and reports. Image digests and Python dependencies are pinned.
+
+## License
+
+GNU GPL version 3 only (`GPL-3.0-only`). See [LICENSE](LICENSE).

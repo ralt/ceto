@@ -9,8 +9,9 @@ after losing dirty local state and after corruption of a flushed WAL record.
 
 Building Ceto is therefore a choice to own the storage engine in exchange for
 the required failure behaviour and SBCL's live operating model. It is not a
-claim that a new implementation will be safer or faster. Ceto's journal,
-fencing and dirty-cache identity protocol remain unimplemented.
+claim that a new implementation will be safer or faster. Ceto now has a
+[local persistence foundation](persistence.md); distributed fencing, dirty
+reattachment and the object-backed volume service remain unfinished.
 
 Assessment date: 2026-12-04. The s3backer and ZeroFS findings below come from
 source and documentation review. GlideFS also received a focused binary test.

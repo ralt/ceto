@@ -1,0 +1,21 @@
+;;; SPDX-License-Identifier: GPL-3.0-only
+(defpackage #:ceto
+  (:use #:cl)
+  (:export #:storage-error #:corrupt-state #:ownership-conflict #:capacity-exhausted
+           #:new-id #:create-cache #:open-cache #:close-cache
+           #:cache-volume #:cache-id #:cache-size #:cache-sector-size
+           #:object-read #:object-replace #:make-memory-store
+           #:create-volume #:mark-dirty
+           #:open-journal #:append-write #:flush-journal #:replay-journal
+           #:close-journal #:journal-used #:journal-durable-sequence))
+(in-package #:ceto)
+
+(define-condition storage-error (error)
+  ((reason :initarg :reason :reader storage-error-reason))
+  (:report (lambda (c s) (write-string (storage-error-reason c) s))))
+(define-condition corrupt-state (storage-error) ())
+(define-condition ownership-conflict (storage-error) ())
+(define-condition capacity-exhausted (storage-error) ())
+
+(defun fail (class control &rest arguments)
+  (error class :reason (apply #'format nil control arguments)))

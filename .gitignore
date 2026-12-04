@@ -1,4 +1,4 @@
-/target/
+*.fasl
 /.env
 /artifacts/
 __pycache__/
