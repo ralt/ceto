@@ -22,8 +22,9 @@ version-checked ranges. Sessions can resume a matching dirty journal on the same
 host and cache path; cross-host takeover and distributed fencing are unsupported.
 A native Unix-socket NBD server connects READ, WRITE and FLUSH to this library;
 an offset-chunk uploader merges durable writes locally, replaces objects at stable
-keys, serves remote reads and reclaims published journal prefixes. A clean SSD
-read cache and clean detach remain unfinished. See the
+keys, serves remote reads and reclaims published journal prefixes. An optional
+[aging LFU cache](docs/clean-cache.md) keeps clean chunks on SSD with independent
+disk and RAM limits. Clean detach remains unfinished. See the
 [NBD interface](docs/nbd.md), [S3 primitives](docs/s3.md),
 [Azure/GCS adapters](docs/cloud-adapters.md), [offset-based chunks](docs/chunks.md),
 [live inspection and usage estimates](docs/operations.md),

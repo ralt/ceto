@@ -112,3 +112,15 @@
   (sequence 0 :type (unsigned-byte 64))
   (length 0 :type (unsigned-byte 32))
   (data (bytes 0) :type (simple-array (unsigned-byte 8) ((checked-field-length length 1048576)))))
+
+;; Kind 16: optional clean cache configuration; kind 15 uses CHUNK-ENTRY-LAYOUT
+;; with no provider token, followed by its exact kind-14 payload object.
+(bin:defbinary clean-config-layout (:byte-order :little-endian)
+  (volume (bytes 16) :type (simple-array (unsigned-byte 8) (16)))
+  (cache (bytes 16) :type (simple-array (unsigned-byte 8) (16)))
+  (generation (bytes 16) :type (simple-array (unsigned-byte 8) (16)))
+  (owner (bytes 16) :type (simple-array (unsigned-byte 8) (16)))
+  (byte-budget 0 :type (unsigned-byte 64))
+  (entry-limit 0 :type (unsigned-byte 32))
+  (aging-interval 0 :type (unsigned-byte 32))
+  (chunk-size 0 :type (unsigned-byte 32)))

@@ -4,7 +4,7 @@
 (defconstant +chunk-catalog-header-size+ 104)
 (defconstant +maximum-chunk-workers+ 16)
 (defconstant +maximum-chunk-object+ (+ 1048576 72))
-(defstruct (chunk-backing (:constructor %make-chunk-backing)) session size (catalog-budget (* 16 1024 1024)))
+(defstruct (chunk-backing (:constructor %make-chunk-backing)) session size clean-cache (catalog-budget (* 16 1024 1024)))
 (defstruct (uploader (:constructor %make-uploader))
   session concurrency retry-delay thread-list (stopped nil) last-error
   (published 0) (active 0) (peak 0) (generation 0)
@@ -168,7 +168,8 @@
             ;; exposing released capacity to a newly attached writer.
             (punch-journal-prefix (volume-session-journal session))
             (setf (volume-session-chunks session) backing
-                  (overlay-backing (volume-session-overlay session)) backing)))))))
+                  (overlay-backing (volume-session-overlay session)) backing)
+            (open-clean-cache backing)))))))
 
 (defun pending-chunks-p (backing)
   (loop for slot below +maximum-chunk-workers+ thereis (probe-file (chunk-pending-path backing slot))))
@@ -189,9 +190,13 @@
 
 (defun fetch-chunk (backing offset entry)
   (if entry
-      (multiple-value-bind (body version) (object-read (chunk-store backing) (chunk-key backing offset))
-        (unless (equal version (entry-token entry)) (fail 'ownership-conflict "Committed chunk version changed"))
-        (decode-chunk-body backing body entry))
+      (multiple-value-bind (cached present) (clean-cache-get backing entry)
+        (if present cached
+            (multiple-value-bind (body version) (object-read (chunk-store backing) (chunk-key backing offset))
+              (unless (equal version (entry-token entry)) (fail 'ownership-conflict "Committed chunk version changed"))
+              (let ((data (decode-chunk-body backing body entry)))
+                (clean-cache-put backing entry body)
+                data))))
       (bytes (min (chunk-backing-size backing)
                   (- (cache-size (journal-cache (volume-session-journal (chunk-backing-session backing)))) offset)))))
 
@@ -384,6 +389,7 @@
               (fail 'corrupt-state "Prepared chunk would roll back the catalog")))
           (set-entry-token entry version)
           (replace-chunk-catalog backing :entry entry)
+          (clean-cache-put backing entry body)
           (delete-file (chunk-pending-path backing slot))
           (sync-directory (cache-directory (journal-cache (volume-session-journal session))))
           (boundary :chunk-pending-removed)

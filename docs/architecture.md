@@ -78,7 +78,8 @@ measurements rather than a presumed relationship to Ceph's sector size.
 A fixed worker limit bounds upload concurrency, buffers and prepared disk copies.
 Dirty data stays protected until publication is safe; clean cached chunks should
 use aging LFU with probation to resist scans. Cache policy never authorizes
-throwing away unpublished writes. The clean payload cache is still unfinished.
+throwing away unpublished writes. The optional [clean cache](clean-cache.md)
+implements this policy with independent disk and metadata budgets.
 
 See [the chunk design](chunks.md) for readable tradeoffs followed by persistence,
 recovery, concurrency and memory details.
@@ -126,7 +127,7 @@ Remote marker tests use memory, [S3](s3.md) and [Azure/GCS backends](cloud-adapt
 including HTTP claim/reconciliation tests against local emulators. Same-host dirty-session recovery is tested separately;
 a [native Unix-socket NBD server](nbd.md) connects READ, WRITE and FLUSH to that
 session API with bounded queues and separate admission/read workers. Distributed
-ownership, clean detach, a persistent clean payload cache, kernel NBD and Ceph
+ownership, clean detach, kernel NBD and Ceph
 integration remain unfinished. The [offset-chunk implementation](chunks.md)
 locally merges writes, conditionally replaces chunks, serves remote reads and
 reclaims published journal prefixes.

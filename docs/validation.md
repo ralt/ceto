@@ -376,6 +376,30 @@ large-volume catalog efficiency, kernel/Ceph integration and PostgreSQL benchmar
 remain unfinished. See [the chunk design and tradeoffs](chunks.md) and
 [database benchmark requirements](stress-testing.md#database-performance-comparison-to-add).
 
+## Clean SSD cache
+
+The optional aging-LFU cache passed **1,909 Lisp checks**, including **36 new cache
+checks**, on 2026-12-07. They verify request avoidance on hits, scan resistance,
+aging out an old hot set, bounded disk/metadata admission, warm-cache restart,
+partial overwrite coherence, damaged-copy refetch and publication progress when
+clean cache writes fail. Shrinking/clearing the cache preserves unflushed writes.
+
+Actual HTTP checks passed with the cache enabled: **83 S3**, **80 Azure**, and
+**88 GCS** checks, including successful cached reads during a provider outage.
+The **12 publication SIGKILL cases** passed again with clean configuration/copies
+enabled. All **15 userspace NBD cases** also passed.
+
+Receipts:
+
+- Lisp: `artifacts/persistence/AA8C329A8236E2709840070A162955F8/tests.log`.
+- S3: `artifacts/s3/7681d6d91f844efcaee755fdf7aae176/report.json`.
+- Azure/GCS: `artifacts/cloud/b6ee3860d83f4ce9b958514131bc6206/`.
+- NBD: `artifacts/nbd/9e3f2eef20054f298e52148832a498b7/report.json`.
+
+Payloads remain on disk; only capped metadata is retained. These tests establish
+correctness/cardinality bounds, not a hard RSS limit, performance result or
+machine-loss guarantee. See [the cache policy and tradeoffs](clean-cache.md).
+
 ## Live administration and operational statistics
 
 `./scripts/test-admin.sh` exercises the real loopback Swank listener (SLIME 2.30)

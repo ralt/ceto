@@ -232,8 +232,8 @@ most 1 MiB payload). Recovery buffers one frame at a time, regardless of log siz
 SBCL heap overhead/GC and the kernel page cache need measurement separately;
 these are allocation/cardinality bounds, not a measured hard RSS limit. The current
 index stalls new dirty-sector admission when full; publication and reclamation
-release covered entries. On-disk index spill and a clean payload-cache policy
-remain unfinished. The [NBD layer](nbd.md) bounds
+release covered entries. On-disk index spill remains unfinished. The separate
+[clean SSD cache](clean-cache.md) has its own disk and metadata limits. The [NBD layer](nbd.md) bounds
 its pending requests separately.
 
 Buffered reads already benefit from the OS page cache. `mmap` is a possible
@@ -245,8 +245,7 @@ reclamation; truncating a mapped file can raise `SIGBUS`. See
 ## Remaining before production volumes
 
 Distributed fencing/ownership transfer; live-cloud credential/provider validation;
-kernel NBD and Ceph integration; physical space reservation, watermarks, a clean
-LFU payload cache, an efficient paged disk catalog, journal rotation and safe clean
+kernel NBD and Ceph integration; physical space reservation, watermarks, an efficient paged disk catalog, journal rotation and safe clean
 detach. Offset-chunk upload, remote reads and sparse-prefix reclamation now have
 local test coverage; [the chunk design](chunks.md) records their limits. The dirty
 marker stays set and its original private cache remains mandatory.

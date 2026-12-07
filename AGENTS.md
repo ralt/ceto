@@ -65,7 +65,8 @@ actual evidence.
   chunk uploader merges durable writes locally and conditionally replaces
   offset-based objects with bounded concurrency and disk-prepared jobs. The
   journal-segment uploader was removed. See docs/chunks.md for the protocol and
-  current limits. Clean detach, a persistent clean LFU payload cache, kernel
+  current limits. An optional clean SSD cache uses aging LFU with probation and
+  separate disk/metadata limits; see docs/clean-cache.md. Clean detach, kernel
   NBD/Ceph integration and distributed fencing remain unfinished.
   Recovery requires a unique Linux machine ID and the original private cache path;
   never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.

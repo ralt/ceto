@@ -23,9 +23,9 @@ The main tradeoffs are:
 | Bounded parallel uploads | Hides some network latency | More active buffers, requests and reserved SSD workspace |
 | Keep dirty data until publication is safe | Preserves acknowledged writes through process crashes | An outage eventually fills the dirty budget and pauses new writes |
 
-The current reader downloads and verifies a whole chunk even for a small read.
-A clean SSD cache should spread that cost over repeated accesses; until it exists,
-remote reads pay that cost each time. If bucket versioning retains overwritten
+The reader downloads and verifies a whole chunk on a clean-cache miss, even for
+a small read. The [clean SSD cache](clean-cache.md) spreads that cost over repeated
+accesses without retaining payloads in the Lisp heap. If bucket versioning retains overwritten
 objects, those old versions also consume storage despite the stable keys.
 
 Rebuilding a disk from current chunk objects should require less work than
@@ -37,8 +37,8 @@ still fails attachment, even when some chunks have reached object storage.
 A clean on-disk read cache should use aging LFU with a probation period: retain
 frequently used chunks, let old popularity fade, and avoid giving a one-off scan
 the entire cache. Only clean data is evictable. Dirty data is protected by
-publication state, not frequency. The current implementation reads clean chunks
-from the provider and has no persistent LFU payload cache yet.
+publication state, not frequency. The optional [clean SSD cache](clean-cache.md) implements this policy and reloads
+valid cached bytes after restart.
 
 ## Current implementation
 
@@ -127,7 +127,7 @@ can still queue other reads behind it. Parallel PUTs to distinct chunks still pr
 
 The catalog is local recovery metadata and must survive with the private cache.
 It is not a remotely published allocation map. Clean detach, recovery onto a new
-cache, distributed fencing, an LFU clean payload cache, journal rotation and
+cache, distributed fencing, journal rotation and
 production throughput/RSS validation remain unfinished. Bucket version retention
 and its costs are provider/operator policy; stable keys do not disable it.
 

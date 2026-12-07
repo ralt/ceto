@@ -22,6 +22,7 @@
               (ceto:session-flush session))
              ((string= mode "interrupt")
               (setf uploader (ceto:start-uploader session :background nil :chunk-size 8192))
+              (ceto:configure-clean-cache session :byte-budget 32768 :entry-limit 2)
               (let ((*persistence-hook*
                       (lambda (boundary)
                         (when (string-equal point (symbol-name boundary))
@@ -32,6 +33,7 @@
               (error "Boundary not reached"))
              ((string= mode "verify")
               (setf uploader (ceto:start-uploader session :background nil :chunk-size 8192))
+              (ceto:configure-clean-cache session :byte-budget 32768 :entry-limit 2)
               (loop while (ceto:upload-next-chunk uploader))
               (assert (= 80 (getf (ceto:session-state session) :journal-used)))
               (assert (= 0 (getf (ceto:session-state session) :index-entries)))

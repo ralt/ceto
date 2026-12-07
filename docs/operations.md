@@ -65,6 +65,7 @@ credentials or request histories:
 ```lisp
 (ceto:session-state *session*)
 (ceto:nbd-server-state *server*)
+(ceto:clean-cache-state *session*)
 (ceto/cloud:store-state *store*)
 ```
 

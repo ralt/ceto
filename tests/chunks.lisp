@@ -192,12 +192,16 @@
          (progn
            (setf session (ceto:open-volume-session store journal)
                  uploader (ceto:start-uploader session :chunk-size 8192 :background nil))
+           (ceto:configure-clean-cache session :byte-budget 32768 :entry-limit 2)
            (ceto:session-write session 0 (filled 4096 7)) (ceto:session-flush session)
            (funcall control "drop-next" (ceto::chunk-key (ceto::volume-session-chunks session) 0))
            (signals ceto:ambiguous-object-write (ceto:upload-next-chunk uploader))
            (is (= 1 (ceto:upload-next-chunk uploader)))
            (is (= 80 (getf (ceto:session-state session) :journal-used)))
            (is (equalp (ceto:session-read session 0 8192) (concatenate 'octets (filled 4096 7) (bytes 4096))))
+           (funcall control "offline")
+           (is (equalp (ceto:session-read session 0 4096) (filled 4096 7)))
+           (funcall control "online")
            ;; Replace the same key, preserving the previously published half.
            (ceto:session-write session 4096 (filled 4096 9)) (ceto:session-flush session)
            (is (= 2 (ceto:upload-next-chunk uploader)))
@@ -206,6 +210,7 @@
            (setf cache (open-cache (cache-directory-for-test cache) v 16384) journal (open-journal cache :budget 32768)
                  session (ceto:open-volume-session store journal) uploader nil)
            (is (equalp (ceto:session-read session 0 8192) (concatenate 'octets (filled 4096 7) (filled 4096 9)))))
+      (funcall control "online")
       (when uploader (ceto:stop-uploader uploader))
       (when session (ceto:close-volume-session session)) (close-journal journal) (close-cache cache))))
 
