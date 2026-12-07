@@ -18,10 +18,10 @@ The policy is aging LFU with probation:
 - Frequency counters periodically halve, allowing new hot data to replace an old
   hot set. Counters saturate at 255 rather than growing without a bound.
 
-The tradeoffs are extra SSD reads and checksum work on hits, periodic scans of a
-bounded metadata table for aging/eviction, and another local copy after upload.
+The tradeoffs are local file access, periodic scans of a bounded metadata table
+for aging/eviction, and another local copy after upload.
 Keeping hot data locally avoids repeated object requests and full-chunk downloads.
-Popularity resets after restart; valid cached bytes remain available immediately.
+Popularity resets after restart; retained chunks are verified on first access.
 
 ## Configure and inspect
 
@@ -49,6 +49,8 @@ original private cache; session attachment reloads it automatically.
 
 State reports occupied encoded bytes, entry count and both limits, aging interval,
 hits, misses, evictions, stale-version invalidations, corrupt copies and bypasses.
+`:read-bytes` counts bytes explicitly read from clean files, including entry
+metadata and full verification reads; it is not a physical-device IO counter.
 Counters reset on restart. Provider request counters remain separate: a cache hit
 does not dispatch a remote request.
 
@@ -56,10 +58,26 @@ does not dispatch a remote request.
 
 The local chunk catalog remains authoritative for the expected sequence, digest
 and provider version. Each clean file contains a kind-15 entry with no provider
-token, followed by its exact kind-14 chunk object. On a hit, Ceto checks length,
-identity, SHA-256 and CRC before returning bytes. A stale copy is discarded. A
-missing or damaged clean copy is counted and fetched from the provider, whose
-response must still pass all chunk checks; failure never becomes zeros.
+token, followed by its exact kind-14 chunk object. Range hits check file length
+and checksummed entry identity, seek to the requested payload offset and read
+only that range. A stale, missing, truncated or malformed copy is discarded and
+fetched from the provider; failure never becomes zeros.
+
+Ceph BlueStore is the primary consumer and already checks application data.
+Ceto therefore trusts live clean payload bytes after admission instead of
+rehashing a whole chunk on every small read. Payload bit rot occurring after
+admission is left to the consumer's integrity checks; Ceto does not automatically
+refetch it on a normal range hit. General-purpose users need to account for this
+local-disk integrity model.
+
+Only verified downloads and confirmed publications are admitted as trusted in
+the current process. After restart every retained entry starts untrusted: its
+first access verifies the whole object's SHA-256, CRC and identity before it can
+serve direct ranges. This catches torn unsynced copies without adding a durable
+cache format or payload-sized RAM retention. The trust flag adds one field per
+already bounded metadata entry. Upload merges always verify the whole cached
+chunk, even if trusted, so damaged clean bytes cannot silently enter a new
+remote publication. Provider responses retain their full checks.
 
 Only confirmed publications and verified downloads enter this cache. Newer local
 writes are resolved by the journal overlay. Changing a remote chunk replaces the
@@ -68,7 +86,8 @@ cached version while preserving its existing popularity when possible.
 Kind 16 stores volume/cache/journal/owner IDs, byte budget, entry limit, aging
 interval and chunk size in a checksummed configuration record. Attachment bounds
 all fields before allocating the slot vector and streams slot metadata without
-loading the payload set. Payload verification is deferred until access. Heat is
+loading the payload set. Full payload verification is deferred until first access
+in each process. Heat is
 reconstructed as probation entries with frequency one.
 
 Files are fixed names `clean-slot-N` within the private cache, with at most the

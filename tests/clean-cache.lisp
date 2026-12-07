@@ -70,7 +70,12 @@
     (let* ((backing (ceto::volume-session-chunks session)) (clean (ceto::chunk-backing-clean-cache backing))
            (entry (gethash 8192 (ceto::clean-cache-entries clean))))
       (damage (ceto::clean-slot-path clean (ceto::clean-entry-slot entry)) 160)
-      (is (equalp (ceto:session-read session 8192 4096) (filled 4096 99)))
+      ;; Upload merges must still verify whole chunks, including trusted copies.
+      ;; Updating the other sector must never republish the damaged first sector.
+      (ceto:session-write session 12288 (filled 4096 77)) (ceto:session-flush session)
+      (ceto:upload-next-chunk uploader)
+      (is (equalp (ceto:session-read session 8192 8192)
+                  (concatenate 'octets (filled 4096 99) (filled 4096 77))))
       (is (= 1 (getf (ceto:clean-cache-state session) :corruptions))))))
 
 (test (clean-cache-independent-budgets-and-dirty-data :fixture retained-fixtures)
@@ -97,3 +102,71 @@
       (is (= 80 (getf (ceto:session-state session) :journal-used)))
       (is (plusp (getf (ceto:clean-cache-state session) :bypasses)))
       (is (equalp (ceto:session-read session 0 4096) (filled 4096 88))))))
+
+
+(test (clean-range-reads-and-retained-copy-validation :fixture retained-fixtures)
+  (with-clean-fixture (store cache journal session uploader "clean-ranges")
+    (ceto:configure-clean-cache session :byte-budget 100000 :entry-limit 4)
+    (ceto:session-write session 4096 (filled 4096 91)) (ceto:session-flush session)
+    (ceto:upload-next-chunk uploader)
+    (let ((before (getf (ceto:clean-cache-state session) :read-bytes)))
+      (is (equalp (ceto:session-read session 4096 4096) (filled 4096 91)))
+      ;; A half-chunk read must not load a whole chunk or allocate its payload.
+      (is (< (- (getf (ceto:clean-cache-state session) :read-bytes) before) 8192)))
+    (is (equalp (ceto:session-read session 4096 8192)
+                (concatenate 'octets (filled 4096 91) (filled 4096 1))))
+    (let* ((backing (ceto::volume-session-chunks session))
+           (clean (ceto::chunk-backing-clean-cache backing))
+           (entry (gethash 0 (ceto::clean-cache-entries clean))))
+      ;; Live payload bit rot belongs to the consumer's integrity checks. Damage
+      ;; outside the requested range must not force a full-chunk read or GET.
+      (damage (ceto::clean-slot-path clean (ceto::clean-entry-slot entry)) 160)
+      (let ((reads (cache-provider-reads store)))
+        (is (equalp (ceto:session-read session 4096 4096) (filled 4096 91)))
+        (is (= reads (cache-provider-reads store)))))
+    (ceto:stop-uploader uploader) (ceto:close-volume-session session) (close-cache cache)
+    (setf cache (open-cache (cache-directory-for-test cache) v 131072)
+          journal (open-journal cache :budget 131072) session (ceto:open-volume-session store journal)
+          uploader (ceto:start-uploader session :chunk-size 8192 :background nil))
+    ;; Retained cache bytes are unsynced: verify the entire copy once on first
+    ;; access, detecting even corruption outside this requested range.
+    (let ((reads (cache-provider-reads store)))
+      (is (equalp (ceto:session-read session 4096 4096) (filled 4096 91)))
+      (is (= (1+ reads) (cache-provider-reads store)))
+      (is (= 1 (getf (ceto:clean-cache-state session) :corruptions))))
+    (let ((before (getf (ceto:clean-cache-state session) :read-bytes)))
+      (is (equalp (ceto:session-read session 0 4096) (filled 4096 0)))
+      (is (< (- (getf (ceto:clean-cache-state session) :read-bytes) before) 8192)))
+    ;; Truncation still invalidates a trusted copy instead of returning zeros.
+    (let* ((clean (ceto::chunk-backing-clean-cache (ceto::volume-session-chunks session)))
+           (entry (gethash 0 (ceto::clean-cache-entries clean))))
+      (with-open-file (stream (ceto::clean-slot-path clean (ceto::clean-entry-slot entry))
+                              :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+        (write-byte 0 stream))
+      (is (equalp (ceto:session-read session 4096 4096) (filled 4096 91)))
+      (is (= 2 (getf (ceto:clean-cache-state session) :corruptions))))))
+
+(test (clean-small-read-does-not-load-megabyte-chunk :fixture retained-fixtures)
+  (let* ((store (make-instance 'cache-counting-store)) (v (new-id))
+         (cache (create-cache (fixture "clean-range-io") v 1048576))
+         (journal (open-journal cache :create t :budget 2097152))
+         (session nil) (uploader nil))
+    (create-volume store v 1048576)
+    (unwind-protect
+         (progn
+           (setf session (ceto:open-volume-session store journal)
+                 uploader (ceto:start-uploader session :chunk-size 1048576 :background nil))
+           (ceto:configure-clean-cache session :byte-budget 2097152 :entry-limit 1)
+           (ceto:session-write session 0 (filled 1048576 71)) (ceto:session-flush session)
+           (ceto:upload-next-chunk uploader)
+           (setf (cache-provider-offline store) t)
+           ;; Linux rchar measures actual read syscalls, independently of Ceto's
+           ;; counters. Allow metadata/stream buffering, but not a whole chunk.
+           (let* ((before (process-read-characters))
+                  (data (ceto:session-read session 917504 4096))
+                  (read-bytes (- (process-read-characters) before)))
+             (is (equalp data (filled 4096 71)))
+             (is (< read-bytes 131072))))
+      (when uploader (ceto:stop-uploader uploader))
+      (when session (ceto:close-volume-session session))
+      (close-journal journal) (close-cache cache))))

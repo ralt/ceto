@@ -36,7 +36,7 @@
                                "metadata-cache" (numeric-state (core:catalog-cache-state session)
                                          '(:byte-budget :bytes-used :entry-limit :entries :hits :misses :catalog-scans :evictions :invalidations :bypasses))
                                "cache" (numeric-state (core:clean-cache-state session)
-                                         '(:byte-budget :bytes-used :entry-limit :entries :hits :misses :evictions :bypasses))
+                                         '(:byte-budget :bytes-used :entry-limit :entries :read-bytes :hits :misses :evictions :bypasses))
                                "uploader" (let* ((uploader (core::volume-session-uploader session))
                                                  (state (when uploader (core:uploader-state uploader))))
                                             (object "active" (getf state :active 0) "running" (if (getf state :running) 1 0) "published" (getf state :published-chunks 0)

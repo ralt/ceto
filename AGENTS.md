@@ -5,6 +5,9 @@ Read `docs/architecture.md` and `README.md`. Consult
 actual evidence.
 
 - Preserve Ceph RBD features and replication; work outside the Ceph source tree.
+- Optimize for Ceph BlueStore as the primary consumer. General-purpose support
+  must not add unnecessary work to the Ceph data path. Keep application payload
+  integrity separate from Ceto's own journal and recovery-metadata correctness.
 - Use Common Lisp on SBCL for the native NBD service and provider-neutral
   object-storage adapters. Support live inspection and operational changes.
 - Rely on the ecosystem: look for established libraries and existing tools

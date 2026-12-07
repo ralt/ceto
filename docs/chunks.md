@@ -134,7 +134,10 @@ increase with allocated chunk count. A paged index will be needed before scaling
 volume occupancy; this implementation is for correctness validation.
 
 Whole-object reads verify the catalog's provider version, SHA-256, CRC and
-identity before returning bytes. Missing, changed or malformed allocated objects
+identity before returning bytes. Trusted clean-cache hits read only the requested
+range, relying on the consumer's payload checks; retained copies verify once on
+first access after restart. Upload merges always perform full verification.
+See [clean-cache integrity](clean-cache.md#integrity-restart-and-bounds). Missing, changed or malformed allocated objects
 fail reads. Remote reads wait for active transfers and fail if interrupted jobs
 still need reconciliation; local covered reads, writes and FLUSH continue during
 slow uploads. This conservative publication gate preserves coherent reads across

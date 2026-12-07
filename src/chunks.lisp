@@ -198,17 +198,17 @@
       (fail 'corrupt-state "Remote chunk identity or geometry mismatch"))
     (chunk-data-layout-data p)))
 
-(defun fetch-chunk (backing offset entry)
+(defun fetch-chunk (backing offset entry &key (start 0) length)
   (if entry
-      (multiple-value-bind (cached present) (clean-cache-get backing entry)
+      (multiple-value-bind (cached present) (clean-cache-get backing entry :start start :length length)
         (if present cached
             (multiple-value-bind (body version) (object-read (chunk-store backing) (chunk-key backing offset))
               (unless (equal version (entry-token entry)) (fail 'ownership-conflict "Committed chunk version changed"))
               (let ((data (decode-chunk-body backing body entry)))
                 (clean-cache-put backing entry body)
-                data))))
-      (bytes (min (chunk-backing-size backing)
-                  (- (cache-size (journal-cache (volume-session-journal (chunk-backing-session backing)))) offset)))))
+                (if length (subseq data start (+ start length)) data)))))
+      (bytes (or length (min (chunk-backing-size backing)
+                  (- (cache-size (journal-cache (volume-session-journal (chunk-backing-session backing)))) offset))))))
 
 (defmethod backing-read ((backing chunk-backing) offset length)
   ;; The session read gate excludes mutations throughout the captured overlay read.
@@ -219,8 +219,8 @@
           for base = (* size (floor position size))
           for count = (min (- end position) (- size (- position base)))
           for entry = (lookup-chunk backing base)
-          for data = (fetch-chunk backing base entry)
-          do (replace output data :start1 (- position offset) :start2 (- position base) :end2 (+ (- position base) count)))
+          for data = (fetch-chunk backing base entry :start (- position base) :length count)
+          do (replace output data :start1 (- position offset)))
     (values output :data)))
 
 (defun mark-chunk-published (backing entry)

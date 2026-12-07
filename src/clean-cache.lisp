@@ -1,11 +1,11 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (in-package #:ceto)
 
-(defstruct clean-entry offset sequence digest slot size (frequency 1) (touch 0) protected)
+(defstruct clean-entry offset sequence digest slot size (frequency 1) (touch 0) protected trusted)
 (defstruct (clean-cache (:constructor %make-clean-cache))
   backing byte-budget entry-limit aging-interval slots
   (entries (make-hash-table :test 'eql)) (used 0) (clock 0) (since-aging 0)
-  (hits 0) (misses 0) (evictions 0) (invalidations 0) (corruptions 0) (bypasses 0)
+  (read-bytes 0) (hits 0) (misses 0) (evictions 0) (invalidations 0) (corruptions 0) (bypasses 0)
   (mutex (sb-thread:make-mutex :name "clean SSD cache")))
 
 (defun clean-slot-path (cache slot)
@@ -84,8 +84,11 @@
       (clean-remove cache victim t)))
   t)
 
-(defun clean-cache-get (backing entry)
-  "Return verified disk payload and T, or NIL NIL. Caller pins publication."
+(defun clean-cache-get (backing entry &key (start 0) length)
+  "Return a clean range and T, or NIL NIL. Caller pins publication.
+Retained copies verify once per process before range reads. Whole-chunk callers
+(upload merges) always verify. Live range reads delegate application payload
+integrity to the consumer, primarily BlueStore."
   (let ((cache (chunk-backing-clean-cache backing)))
     (unless cache (return-from clean-cache-get (values nil nil)))
     (sb-thread:with-mutex ((clean-cache-mutex cache))
@@ -98,13 +101,33 @@
               (with-open-file (stream (clean-slot-path cache (clean-entry-slot item)) :element-type '(unsigned-byte 8))
                 (unless (= (file-length stream) (clean-entry-size item)) (fail 'corrupt-state "Clean slot length changed"))
                 (let* ((saved (read-bounded-record stream 15 73 'chunk-entry-layout))
-                       (body (read-exact stream (- (file-length stream) (file-position stream)))))
+                       (prefix-end (file-position stream))
+                       (payload-size (min (chunk-backing-size backing)
+                                          (- (cache-size (journal-cache (volume-session-journal
+                                                                         (chunk-backing-session backing))))
+                                             (chunk-entry-layout-offset entry)))))
                   (unless (and (= (chunk-entry-layout-offset saved) (chunk-entry-layout-offset entry))
                                (= (chunk-entry-layout-sequence saved) (chunk-entry-layout-sequence entry))
                                (equalp (chunk-entry-layout-digest saved) (chunk-entry-layout-digest entry))
                                (null (entry-token saved)))
                     (fail 'corrupt-state "Clean slot identity changed"))
-                  (let ((data (decode-chunk-body backing body entry)))
+                  (unless (and (<= 0 start payload-size)
+                               (or (null length) (<= 0 length (- payload-size start))))
+                    (fail 'corrupt-state "Invalid clean-cache range"))
+                  (let ((data
+                          (if (and length (clean-entry-trusted item))
+                              (progn
+                                ;; Kind-14's final field is payload, followed by CRC32.
+                                ;; No format change or whole-payload allocation on hits.
+                                (unless (file-position stream (+ (- (file-length stream) payload-size 4) start))
+                                  (fail 'corrupt-state "Invalid clean payload position"))
+                                (incf (clean-cache-read-bytes cache) (+ prefix-end length))
+                                (read-exact stream length))
+                              (let* ((body (read-exact stream (- (file-length stream) prefix-end)))
+                                     (payload (decode-chunk-body backing body entry)))
+                                (incf (clean-cache-read-bytes cache) (+ prefix-end (length body)))
+                                (setf (clean-entry-trusted item) t)
+                                (if length (subseq payload start (+ start length)) payload)))))
                     (incf (clean-cache-hits cache)) (clean-touch cache item t)
                     (return-from clean-cache-get (values data t)))))
             ((or file-error corrupt-state sb-posix:syscall-error) ()
@@ -132,12 +155,13 @@
                    (path (clean-slot-path cache slot)) (temporary (chunk-path backing "clean-next"))
                    (item (make-clean-entry :offset offset :sequence (chunk-entry-layout-sequence entry)
                                            :digest (copy-seq (chunk-entry-layout-digest entry)) :slot slot :size size
-                                           :frequency (if old (clean-entry-frequency old) 1)
+                                           :trusted t :frequency (if old (clean-entry-frequency old) 1)
                                            :protected (when old (clean-entry-protected old)))))
               (with-open-file (stream temporary :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
                 (write-sequence prefix stream) (write-sequence body stream)
-                ;; Clean copies need no fsync. Torn/lost copies are verified and
-                ;; refetched after a crash; the catalog and provider are authority.
+                ;; Clean copies need no fsync. Reopened entries start untrusted;
+                ;; their first access verifies the whole body before range reads.
+                ;; The catalog and provider remain authoritative.
                 (finish-output stream))
               (sb-posix:rename (namestring temporary) (namestring path))
               (when old (decf (clean-cache-used cache) (clean-entry-size old)))
@@ -212,6 +236,7 @@
       (sb-thread:with-mutex ((clean-cache-mutex cache))
         (list :byte-budget (clean-cache-byte-budget cache) :bytes-used (clean-cache-used cache)
               :entry-limit (clean-cache-entry-limit cache) :entries (hash-table-count (clean-cache-entries cache))
-              :aging-interval (clean-cache-aging-interval cache) :hits (clean-cache-hits cache) :misses (clean-cache-misses cache)
+              :aging-interval (clean-cache-aging-interval cache) :read-bytes (clean-cache-read-bytes cache)
+              :hits (clean-cache-hits cache) :misses (clean-cache-misses cache)
               :evictions (clean-cache-evictions cache) :invalidations (clean-cache-invalidations cache)
               :corruptions (clean-cache-corruptions cache) :bypasses (clean-cache-bypasses cache))))))
