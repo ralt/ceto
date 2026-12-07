@@ -22,6 +22,7 @@ host and cache path; cross-host takeover and distributed fencing are unsupported
 A native Unix-socket NBD server connects READ, WRITE and FLUSH to this library;
 remote data storage and upload are not implemented yet. See the
 [NBD interface](docs/nbd.md), [S3 primitives](docs/s3.md),
+[live inspection and usage estimates](docs/operations.md),
 [persistence protocol](docs/persistence.md) and [validation results](docs/validation.md).
 
 **Durability:** local SSD persistence on flush; asynchronous remote uploads.
@@ -33,6 +34,14 @@ Read [the architecture](docs/architecture.md) for the design and tradeoffs, and
 [the design notes](docs/design-notes.md) for protocol constraints and milestones.
 The [alternatives comparison](docs/alternatives.md) covers s3backer, GlideFS and
 ZeroFS against the same durability requirements.
+
+## Connect from Emacs
+
+Run `./scripts/deps.sh install`, then `./scripts/repl.sh`. Connect with
+`M-x slime-connect` to `127.0.0.1:4005` (SLIME 2.30). This starts a live Lisp
+environment; volume attachment is still configured through the library API.
+See [live operations](docs/operations.md) for SSH forwarding, statistics and
+cost estimates.
 
 ## Run the persistence tests
 

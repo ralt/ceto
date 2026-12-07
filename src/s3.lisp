@@ -9,7 +9,8 @@
 (defmethod s3::security-token ((credentials credentials)) (token credentials))
 
 (defclass s3-store ()
-  ((bucket :initarg :bucket :reader bucket) (endpoint :initarg :endpoint :reader endpoint)
+  ((statistics :initform (core::make-statistics) :reader statistics)
+   (bucket :initarg :bucket :reader bucket) (endpoint :initarg :endpoint :reader endpoint)
    (region :initarg :region :reader region) (ssl :initarg :ssl :reader ssl)
    (ca-file :initarg :ca-file :reader ca-file) (timeout :initarg :timeout :reader timeout)
    (body-limit :initarg :body-limit :reader body-limit)
@@ -144,6 +145,7 @@ HTTP requires explicit opt-in for local emulators. No credential chain is implie
   (safe-key key)
   (call-s3 store nil
     (lambda ()
+      (core::note-dispatch (statistics store) :get)
       (handler-case
           (multiple-value-bind (data headers) (s3:get-object (bucket store) key :output :vector :signal-precondition-failed t)
             (values (response-bytes data) (response-version headers)))
@@ -158,9 +160,12 @@ HTTP requires explicit opt-in for local emulators. No credential chain is implie
     (core::fail 'core:storage-error "S3 write exceeds the independent object buffer limit or is not octets"))
   (call-s3 store t
     (lambda ()
-      (let ((response (s3:put-object (copy-seq data) (bucket store) key :content-type "application/octet-stream"
-                                     :when-etag-matches expected-version
-                                     :unless-etag-matches (unless expected-version "*"))))
+      (let* ((payload (copy-seq data))
+             (response (progn
+                         (core::note-dispatch (statistics store) :put)
+                         (s3:put-object payload (bucket store) key :content-type "application/octet-stream"
+                                        :when-etag-matches expected-version
+                                        :unless-etag-matches (unless expected-version "*")))))
         (unless (= (s3:http-code response) 200)
           (core::fail 'core:ambiguous-object-write "Unexpected S3 mutation status; reconcile before retrying"))
         (response-version (s3:http-headers response) t)))))
@@ -169,6 +174,7 @@ HTTP requires explicit opt-in for local emulators. No credential chain is implie
   (safe-key key) (require-version expected-version) (core::validate-object-range offset length)
   (call-s3 store nil
     (lambda ()
+      (core::note-dispatch (statistics store) :range)
       (multiple-value-bind (data headers)
           (s3:get-object (bucket store) key :output :vector :start offset :end (+ offset length)
                          :when-etag-matches expected-version :signal-precondition-failed t)
@@ -188,4 +194,46 @@ HTTP requires explicit opt-in for local emulators. No credential chain is implie
   (sb-thread:with-mutex ((mutex store))
     (list :bucket (copy-seq (bucket store)) :endpoint (copy-seq (endpoint store)) :tls (ssl store)
           :body-limit (body-limit store) :concurrency (concurrency store)
-          :active (active store) :peak (peak store))))
+          :active (active store) :peak (peak store)
+          :statistics (core:statistics-snapshot (statistics store)))))
+
+(defmethod core:object-read :around ((store s3-store) key)
+  (core::call-with-statistics (statistics store) :get (lambda () (call-next-method))))
+
+(defmethod core:object-read-range :around ((store s3-store) key version offset length)
+  (core::call-with-statistics (statistics store) :range (lambda () (call-next-method))))
+
+(defmethod core:object-replace :around ((store s3-store) key version data)
+  (core::call-with-statistics (statistics store) :put (lambda () (call-next-method))
+                              (if (typep data 'core::octets) (length data) 0)))
+
+(defun estimate-cost (store &key get-per-1000 put-per-1000 storage-per-gb-month
+                                storage-byte-hours egress-per-gb egress-bytes
+                                (gb-bytes 1000000000) (month-hours 730) (currency "USD"))
+  "Estimate usage since STORE creation using explicit rates and inventory input.
+SDK invocations may never reach the provider; this is not a billing record.
+Storage byte-hours and billable egress must come from an external measurement."
+  (unless (and (every (lambda (n) (or (null n) (typep n '(real 0 *))))
+                      (list get-per-1000 put-per-1000 storage-per-gb-month
+                            storage-byte-hours egress-per-gb egress-bytes))
+               (typep gb-bytes '(integer 1 *)) (typep month-hours '(real (0) *))
+               (stringp currency) (<= 1 (length currency) 16))
+    (core::fail 'core:storage-error "Invalid cost rates, units or measured usage"))
+  (let* ((snapshot (core:statistics-snapshot (statistics store)))
+         (rows (getf snapshot :operations))
+         (gets (+ (getf (cdr (assoc :get rows)) :dispatched)
+                  (getf (cdr (assoc :range rows)) :dispatched)))
+         (puts (getf (cdr (assoc :put rows)) :dispatched))
+         (read-cost (when get-per-1000 (* get-per-1000 (/ gets 1000))))
+         (write-cost (when put-per-1000 (* put-per-1000 (/ puts 1000))))
+         (storage-cost (when (and storage-byte-hours storage-per-gb-month)
+                         (* storage-per-gb-month (/ storage-byte-hours gb-bytes month-hours))))
+         (egress-cost (when (and egress-bytes egress-per-gb)
+                        (* egress-per-gb (/ egress-bytes gb-bytes))))
+         (parts (list read-cost write-cost storage-cost egress-cost))
+         (complete (every #'numberp parts)))
+    (list :currency (copy-seq currency) :elapsed-seconds (getf snapshot :elapsed-seconds)
+          :get-attempts gets :put-attempts puts :get-cost read-cost :put-cost write-cost
+          :storage-cost storage-cost :egress-cost egress-cost :complete-p complete
+          :known-subtotal (reduce #'+ parts :key (lambda (n) (or n 0)))
+          :total (when complete (reduce #'+ parts)))))

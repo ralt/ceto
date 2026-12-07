@@ -1,16 +1,16 @@
 # Validation evidence
 
-Local runs on 2026-12-04.
+Local runs on 2026-12-04, with runtime, S3 and administration updates on 2026-12-07.
 
 ## Persistence library
 
 Command: `./scripts/test-lisp.sh`, Debian SBCL 2.5.2, Python 3, Linux local
 filesystem, project-local Qlot environment locked to Quicklisp `2024-10-12`: Ironclad 0.61, lisp-binary 1,
 Flexi-Streams 1.0.20 and FiveAM 1.4.3.
-No running containers. ASDF declares the codecs as runtime dependencies and FiveAM
-only for `ceto/tests`.
+Persistence tests do not use containers. The main ASDF runtime preloads the
+codecs, cloud SDK and Swank/REPL extensions; FiveAM is only loaded by test systems.
 
-- **1,714 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+- **1,758 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
   version rejection, cache identity mismatch/corruption and exclusive locking.
 - Logical sector geometry persists across reopen. A 512-byte-sector journal
   flushes/replays; invalid geometry and cache/remote sector mismatches fail.
@@ -89,8 +89,8 @@ only for `ceto/tests`.
 
 Final run fixtures:
 
-- `artifacts/persistence/8C37867BD2B853A04F3D1323C041740A/`
-- `artifacts/crash/18d9c40da57b4e04a451e9f0f08e20d0/report.json`
+- `artifacts/persistence/B866089E1E1ECE23E720E8432116A4EF/`
+- `artifacts/crash/0ae0e48e42ef481d88e8aa8cab8d3838/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash
@@ -143,7 +143,7 @@ local evaluation tools; it is not a runtime dependency of Ceto. The
   an implicit flush. Idle shutdown removed its socket; replacing the path with
   a test-created file before shutdown preserved that file.
 
-Final report: `artifacts/nbd/79bba119154a459fbdc273aa8581fae5/report.json`.
+Final report: `artifacts/nbd/27332871f6dd4c80aa808472b25c2ed6/report.json`.
 Worker logs, expected model and cache fixtures remain beside it, along with
 previous failed runs. Temporary sockets are cleaned only by their exact test
 owner. No kernel module, host block device, filesystem mount, container or Ceph
@@ -270,7 +270,7 @@ cleanup. Earlier failed fixtures are retained.
 ## S3 adapter
 
 Command: `./scripts/test-s3.sh`, with only the local Moto service running.
-**64 FiveAM checks passed** over actual HTTP through a fault proxy:
+**75 FiveAM checks passed** over actual HTTP through a fault proxy:
 
 - Conditional writes, private byte buffers, exact version-checked ranges,
   missing keys and stale versions behave according to the object-store contract.
@@ -284,7 +284,7 @@ Command: `./scripts/test-s3.sh`, with only the local Moto service running.
   in an attached session, but do prevent unsafe attachment. A fresh cache cannot
   take over a dirty volume.
 
-Report: `artifacts/s3/56cbe0ceb0394c1ca10fb737a160b098/report.json`.
+Report: `artifacts/s3/6bf62052eab8498caf2c781361084050/report.json`.
 Successful cleanup removes only keys recorded as created by that test run;
 failed fixtures are exported and retained. The main ASDF runtime loads ZS3,
 Drakma and the adapter without loading FiveAM.
@@ -292,6 +292,30 @@ Drakma and the adapter without loading FiveAM.
 These are object primitives and remote ownership-marker tests. Payload upload,
 reclamation, live-cloud behaviour, Azure/GCS adapters and kernel NBD/Ceph
 integration are still unverified or unfinished.
+
+## Live administration and operational statistics
+
+`./scripts/test-admin.sh` exercises the real loopback Swank listener (SLIME 2.30)
+without requiring Emacs. Twenty immediate start/stop cycles verify listener
+registration before shutdown. The harness verifies actual IPv4 loopback binding,
+duplicate-listener rejection, live evaluation and counter inspection, reconnects,
+listener stop with an existing connection preserved, and restart on the same
+port with the same live Lisp state. Runtime loading includes Swank's bundled
+REPL extensions and excludes FiveAM. A separate launcher smoke test started on an
+ephemeral port, inspected its state and stopped cleanly.
+
+Report: `artifacts/admin/d5ba61fee2bf464ab46a2439e5c227fb/report.json`.
+This verifies the server protocol with a small client; an interactive Emacs
+session and a saved executable image were not tested.
+
+The persistence suite includes concurrent counter updates (eight threads, 800
+successful calls), error/nonlocal-exit accounting, preservation of live debugger frames, independent snapshots,
+successful byte totals and local flush/capacity state. Deterministic cost checks
+cover request units, storage byte-hours, egress, known zero rates, missing inputs
+and invalid units. HTTP faults verify ambiguous PUTs remain dispatched attempts;
+a transfer-budget rejection is counted without dispatch. This measures API/SDK
+usage, not provider billing, remote inventory, process RSS or throughput.
+See [live operations](operations.md) for counter semantics and usage input.
 
 ## Existing implementation comparison
 

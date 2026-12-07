@@ -26,6 +26,8 @@ actual evidence.
 - Drakma and pinned, patched ZS3 are approved for the cloud adapters. Keep
   the SDK patch reviewed and project-local; do not modify shared caches. Target
   Amazon S3, Azure Blob Storage and Google Cloud Storage (GCS).
+- Swank is approved as a runtime dependency for Emacs inspection. Keep its
+  listener opt-in and bound to loopback; remote access uses SSH forwarding.
 - SBCL's bundled `sb-bsd-sockets` is approved for the native Unix-socket NBD layer.
 - Match LOCAL-DISK durability. Flush to the local journal; upload asynchronously.
 - Do not build Ceto-to-Ceto journal replication. Redundancy and disk-loss
@@ -39,6 +41,9 @@ actual evidence.
   payloads, recovery buffers and pending requests separately; stream recovery
   instead of loading the journal into memory. Validate these bounds before
   increasing disk capacity or adding the NBD data path.
+- Keep operational statistics bounded and inspectable from Lisp. Distinguish
+  API calls, dispatched requests, successful payload bytes and externally measured
+  storage/egress; cost estimates must expose missing rates or usage.
 - Use seeded stress tests, byte models and meaningful fault tests. Preserve
   failed fixtures. Containers on one host do not prove machine-loss tolerance.
 - Run the harness and stress tests locally. Do not configure GitHub Actions.

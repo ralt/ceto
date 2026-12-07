@@ -2,7 +2,8 @@
 (in-package #:ceto)
 
 (defstruct (volume-session (:constructor %make-volume-session))
-  journal owner overlay read-slots (active t) (mutex (sb-thread:make-mutex :name "volume session")))
+  journal owner overlay read-slots (statistics (make-statistics)) (active t)
+  (mutex (sb-thread:make-mutex :name "volume session")))
 
 (defun local-node-id ()
   "Unique Linux host identity. Cloned hosts must have distinct machine IDs."
@@ -100,7 +101,7 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
                  (<= (+ offset length) (cache-size cache)))
       (fail 'storage-error "Invalid volume range, logical-sector alignment or request length"))))
 
-(defun session-write (session offset data)
+(defun %session-write (session offset data)
   (sb-thread:with-mutex ((volume-session-mutex session))
     (require-active-session session)
     (unless (typep data 'octets) (fail 'storage-error "Volume write requires octets"))
@@ -123,7 +124,7 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
             (setf (journal-failed journal) t)
             (error e)))))))
 
-(defun session-read (session offset length)
+(defun %session-read (session offset length)
   "Return a private aligned read, linearized when its overlay view is captured.
 Backing I/O happens outside the session mutex. An in-flight read may complete
 after session close, but always uses its captured immutable backing generation."
@@ -145,7 +146,7 @@ after session close, but always uses its captured immutable backing generation."
            (complete-overlay-read (volume-session-journal session) backing offset length sector groups holes))
       (sb-thread:signal-semaphore slots))))
 
-(defun session-flush (session)
+(defun %session-flush (session)
   (sb-thread:with-mutex ((volume-session-mutex session))
     (require-active-session session)
     (let ((*journal-writer* session))
@@ -175,3 +176,32 @@ changing policy; increasing disk capacity never increases the RAM index limit."
         (when journal-budget (setf (journal-budget journal) journal-budget))
         (when index-entry-limit (setf (overlay-entry-limit overlay) index-entry-limit)))))
   session)
+
+(defun session-write (session offset data)
+  "Append a private, aligned write. Persistence requires SESSION-FLUSH."
+  (call-with-statistics (volume-session-statistics session) :write
+                        (lambda () (%session-write session offset data))
+                        (if (typep data 'octets) (length data) 0)))
+
+(defun session-read (session offset length)
+  "Return private bytes from a coherent overlay snapshot; backing I/O is outside the lock."
+  (call-with-statistics (volume-session-statistics session) :read
+                        (lambda () (%session-read session offset length))))
+
+(defun session-flush (session)
+  "Persist accepted writes locally. No remote upload is implied."
+  (call-with-statistics (volume-session-statistics session) :flush
+                        (lambda () (%session-flush session))))
+
+(defun session-state (session)
+  "Inspect capacity and local durability without reading payloads or remote state."
+  (sb-thread:with-mutex ((volume-session-mutex session))
+    (let ((journal (volume-session-journal session)) (overlay (volume-session-overlay session)))
+      (sb-thread:with-mutex ((journal-mutex journal))
+        (list :active (volume-session-active session) :failed (journal-failed journal)
+              :journal-used (journal-used journal) :journal-budget (journal-budget journal)
+              :unflushed-bytes (- (journal-used journal) (journal-durable-end journal))
+              :sequence (journal-sequence journal) :durable-sequence (journal-durable-sequence journal)
+              :index-entries (hash-table-count (overlay-sectors overlay))
+              :index-entry-limit (overlay-entry-limit overlay)
+              :statistics (statistics-snapshot (volume-session-statistics session)))))))

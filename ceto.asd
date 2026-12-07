@@ -4,7 +4,7 @@
   :version "0.1.0"
   :license "GPL-3.0-only"
   :depends-on ("sb-posix" "sb-bsd-sockets" "ironclad" "lisp-binary" "flexi-streams"
-               "zs3" "drakma" "puri")
+               "zs3" "drakma" "puri" "swank/exts")
   :in-order-to ((test-op (test-op "ceto/tests")))
   :serial t
   :components ((:file "src/package")
@@ -14,11 +14,13 @@
                (:file "src/store")
                (:file "src/journal")
                (:file "src/overlay")
+               (:file "src/statistics")
                (:file "src/session")
                (:file "src/s3-package")
                (:file "src/s3")
                (:file "src/nbd-wire")
-               (:file "src/nbd")))
+               (:file "src/nbd")
+               (:file "src/admin")))
 
 (asdf:defsystem "ceto/tests"
   :description "Ceto persistence regressions"
@@ -26,7 +28,8 @@
   :depends-on ("ceto" (:version "fiveam" "1.4.3"))
   :serial t
   :components ((:file "tests/persistence") (:file "tests/session") (:file "tests/overlay")
-               (:file "tests/layouts") (:file "tests/nbd-wire") (:file "tests/object-store"))
+               (:file "tests/layouts") (:file "tests/nbd-wire")
+               (:file "tests/object-store") (:file "tests/statistics"))
   :perform (test-op (operation component)
              (declare (ignore operation component))
              (unless (uiop:symbol-call :ceto/tests :run-tests)

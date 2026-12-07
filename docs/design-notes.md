@@ -26,6 +26,11 @@ Live inspection and code changes are part of the operating model. Expose volume
 identity, durable/upload frontiers, queue sizes and ownership state as inspectable
 Lisp objects. Change operational policies through synchronized entry points;
 changes to disk formats or durability rules require an explicit transition.
+The [operations interface](operations.md) now provides an opt-in loopback Swank
+listener for Emacs, bounded aggregate counters and usage-based cost estimates.
+Preload the server and its REPL extensions in the main runtime; open sockets only
+on request. Keep observed request attempts separate from provider billing, and
+never infer remote storage consumption from journal or logical-volume capacity.
 
 SBCL also provides a path from interactive development to specialized native
 code. Use profiling and compiler diagnostics to find hot paths, then specialize

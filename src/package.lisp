@@ -3,7 +3,9 @@
   (:use #:cl)
   (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams)
                     (#:sock #:sb-bsd-sockets))
-  (:export #:object-store-error #:ambiguous-object-write
+  (:export #:start-swank-server #:stop-swank-server #:swank-server-state
+           #:statistics-snapshot #:session-state
+           #:object-store-error #:ambiguous-object-write
            #:object-read-range
            #:storage-error #:corrupt-state #:ownership-conflict #:capacity-exhausted
            #:new-id #:create-cache #:open-cache #:close-cache

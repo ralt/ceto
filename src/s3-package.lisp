@@ -5,5 +5,5 @@
 (defpackage #:ceto/s3
   (:use #:cl)
   (:local-nicknames (#:core #:ceto) (#:s3 #:zs3) (#:http #:drakma) (#:uri #:puri))
-  (:export #:make-s3-store #:set-credential-source #:s3-store-state))
+  (:export #:make-s3-store #:set-credential-source #:s3-store-state #:estimate-cost))
 (in-package #:ceto/s3)

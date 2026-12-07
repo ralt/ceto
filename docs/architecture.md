@@ -81,12 +81,18 @@ publishing their remote payloads and recovery metadata safely.
 ## Service design and status
 
 Use SBCL's live environment to inspect volumes, diagnose blocked work and change
-operational policies without restarting. Its native compiler, specialized arrays,
-type declarations and profiling tools also let measured hot paths be optimized
-within the same dynamic system. Implement a limited native NBD server so Ceto
-owns request scheduling and bounded queues. The tradeoffs are owning protocol
-conformance, cloud-provider adapters and SDK integration, and measuring GC latency under load. Journal
-formats and durability rules remain explicit, versioned contracts.
+operational policies without restarting. An opt-in loopback Swank listener
+connects Emacs to the running process. Bounded per-session and per-store
+[counters](operations.md) expose capacity, local durability and request usage.
+Cost estimates combine observed attempts with explicit pricing and inventory;
+logical volume size does not measure remote storage consumption.
+
+SBCL's native compiler, specialized arrays, type declarations and profiling tools
+let measured hot paths be optimized within the same dynamic system. Implement a
+limited native NBD server so Ceto owns request scheduling and bounded queues.
+The tradeoffs are owning protocol conformance, cloud-provider adapters and SDK
+integration, and measuring GC latency under load. Journal formats and durability
+rules remain explicit, versioned contracts.
 
 A sparse-file Ceph lab exists. Separate SBCL/NBD and object-storage prototypes
 passed [feasibility checks](validation.md#sbcl-service-evaluation); the Ceto
