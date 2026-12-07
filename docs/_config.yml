@@ -1,0 +1,22 @@
+title: Ceto
+description: Object storage for Linux block volumes, with a local SSD tier.
+url: https://margaine.com
+baseurl: /ceto
+repository: ralt/ceto
+markdown: kramdown
+highlighter: rouge
+plugins:
+  - jekyll-relative-links
+  - jekyll-titles-from-headings
+relative_links:
+  enabled: true
+  collections: false
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
+exclude:
+  - Gemfile
+  - Gemfile.lock
+  - README.md

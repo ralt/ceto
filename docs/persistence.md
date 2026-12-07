@@ -1,3 +1,5 @@
+---
+---
 # Persistence foundation
 
 The `ceto` ASDF system is a Common Lisp library on Linux/SBCL. It includes a
@@ -13,7 +15,7 @@ the test suite, assertions, expected-condition checks and fixtures; it is a
 development dependency. Qlot installs the frozen project-local Quicklisp environment;
 the harness loads installed systems through ASDF. Ceto owns the
 record schema, persistence ordering and recovery checks, while SBCL supplies
-threads and filesystem operations. See the [README](../README.md#run-the-persistence-tests)
+threads and filesystem operations. See the [README](development.md#run-the-persistence-tests)
 for setup and REPL commands.
 
 ## Identity and ownership

@@ -1,3 +1,5 @@
+---
+---
 # Reusing cloud-storage clients
 
 Ceto targets Amazon S3, Azure Blob Storage and Google Cloud Storage (GCS).
@@ -18,7 +20,7 @@ cl-base64, Alexandria and CXML. This avoids owning another S3 signer and XML err
 parser. It does not provide a complete modern AWS credential-provider chain;
 Ceto's credential integration still needs explicit design.
 
-The [evaluation](../evaluations/zs3/README.md) compares original and patched SDKs.
+The [evaluation](https://github.com/ralt/ceto/tree/main/evaluations/zs3) compares original and patched SDKs.
 A local HTTP proxy forwards normal requests to Moto; all HTTPS tunnels terminate
 at a local TLS fixture. No connection reaches AWS. Results on Debian SBCL 2.5.2:
 
@@ -45,7 +47,7 @@ added 67 lines and removed 12 across four SDK files. It adds conditional PUT arg
 reads, returned-stream ownership, explicit TLS/timeout controls and path-style
 custom endpoints. It retains the SDK's signing and protocol implementation.
 With a response cap enabled, unknown-length responses fail closed; accepting
-bounded chunked responses would need more work. The [runtime patch](../patches/zs3.patch) also adds redirect control and an opt-in
+bounded chunked responses would need more work. The [runtime patch](https://github.com/ralt/ceto/blob/main/patches/zs3.patch) also adds redirect control and an opt-in
 conditional-GET error path that preserves the HTTP status. It is applied to
 Ceto's project-local dependency source and has not been published upstream.
 

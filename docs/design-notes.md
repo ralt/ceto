@@ -1,3 +1,5 @@
+---
+---
 # Design notes
 
 Read the short [architecture](architecture.md) first. These are implementation

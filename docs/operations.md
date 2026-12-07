@@ -1,3 +1,5 @@
+---
+---
 # Live inspection and usage estimates
 
 ## Connect Emacs
@@ -66,6 +68,7 @@ credentials or request histories:
 (ceto:session-state *session*)
 (ceto:nbd-server-state *server*)
 (ceto:clean-cache-state *session*)
+(ceto:catalog-cache-state *session*)
 (ceto/cloud:store-state *store*)
 ```
 

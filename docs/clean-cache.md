@@ -1,3 +1,5 @@
+---
+---
 # Clean SSD cache
 
 The journal protects writes that have not reached object storage. The clean cache

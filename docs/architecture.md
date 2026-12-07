@@ -1,3 +1,5 @@
+---
+---
 # Architecture
 
 ## Purpose
@@ -127,11 +129,13 @@ Remote marker tests use memory, [S3](s3.md) and [Azure/GCS backends](cloud-adapt
 including HTTP claim/reconciliation tests against local emulators. Same-host dirty-session recovery is tested separately;
 a [native Unix-socket NBD server](nbd.md) connects READ, WRITE and FLUSH to that
 session API with bounded queues and separate admission/read workers. Distributed
-ownership, clean detach, kernel NBD and Ceph
-integration remain unfinished. The [offset-chunk implementation](chunks.md)
+ownership and clean detach remain unfinished. The [private VM lab](integration.md)
+exercises kernel NBD, real Ceph OSDs and PostgreSQL on replicated RBD. The [offset-chunk implementation](chunks.md)
 locally merges writes, conditionally replaces chunks, serves remote reads and
 reclaims published journal prefixes.
-Existing results do not prove machine-loss safety.
+A [bounded RAM metadata cache](catalog-cache.md) avoids repeated full-catalog
+lookups while keeping disk authoritative. Existing results do not prove
+machine-loss safety.
 
 [Protocol details](design-notes.md) · [Validation evidence](validation.md) ·
-[Existing alternatives](alternatives.md) · [Lab](../README.md)
+[Existing alternatives](alternatives.md) · [Lab](https://github.com/ralt/ceto#readme)

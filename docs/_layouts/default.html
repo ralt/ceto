@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title | default: site.title | escape }} · Ceto</title>
+  <meta name="description" content="{{ page.description | default: site.description | escape }}">
+  <link rel="icon" type="image/svg+xml" href="{{ '/assets/ceto.svg' | relative_url }}">
+  <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
+</head>
+<body>
+  <header>
+    <a class="name" href="{{ '/' | relative_url }}"><img src="{{ '/assets/ceto.svg' | relative_url }}" width="32" height="32" alt="">Ceto</a>
+    <nav aria-label="Main"><a href="{{ '/architecture.html' | relative_url }}">Design</a><a href="{{ '/development.html' | relative_url }}">Develop</a><a href="{{ '/validation.html' | relative_url }}">Tests</a><a href="https://github.com/ralt/ceto">GitHub</a></nav>
+  </header>
+  <main>{{ content }}</main>
+  <footer><a href="{{ '/' | relative_url }}">Documentation</a> · <a href="https://github.com/ralt/ceto/blob/main/docs/{{ page.path }}">Edit this page</a></footer>
+</body>
+</html>
