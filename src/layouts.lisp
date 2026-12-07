@@ -3,6 +3,10 @@
 
 (defvar *layout-input* nil)
 (defvar *layout-input-size* 0)
+(defvar *layout-input-data* nil)
+(defvar *layout-output-stream* nil)
+(defvar *layout-output-tail* nil)
+(defvar *layout-output-tail-position* nil)
 
 (defun checked-field-length (count maximum)
   ;; Evaluated by DEFBINARY before allocating variable-length arrays.
@@ -13,18 +17,27 @@
   count)
 
 (defun read-bounded-octets (stream count maximum)
-  "lisp-binary CUSTOM field: validate before one bulk read, returning byte count."
-  (let* ((size (checked-field-length count maximum))
-         (data (make-array size :element-type '(unsigned-byte 8))))
-    (unless (= size (read-sequence data stream)) (fail 'corrupt-state "Short binary payload"))
-    (values data size)))
+  "Validate before a bounded array copy; Flexi-Streams handles the fixed fields."
+  (let ((size (checked-field-length count maximum)))
+    (if (and (eq stream *layout-input*) (typep *layout-input-data* '(simple-array (unsigned-byte 8) (*))))
+        (let* ((position (file-position stream))
+               (data (subseq *layout-input-data* position (+ position size))))
+          (unless (file-position stream (+ position size)) (fail 'corrupt-state "Invalid payload position"))
+          (values data size))
+        (let ((data (make-array size :element-type '(unsigned-byte 8))))
+          (unless (= size (read-sequence data stream)) (fail 'corrupt-state "Short binary payload"))
+          (values data size)))))
 
 (defun write-bounded-octets (data stream count maximum)
-  "Keep fixed fields declarative; avoid per-byte integer codecs for payloads."
+  "Custom final field: defer its vector copy until the fixed header is encoded."
   (checked-field-length count maximum)
   (unless (and (typep data '(simple-array (unsigned-byte 8) (*))) (= (length data) count))
     (fail 'corrupt-state "Binary payload length disagrees with its header"))
-  (write-sequence data stream)
+  (if (eq stream *layout-output-stream*)
+      (progn
+        (when *layout-output-tail* (fail 'corrupt-state "Multiple deferred payloads"))
+        (setf *layout-output-tail* data *layout-output-tail-position* (file-position stream)))
+      (write-sequence data stream))
   count)
 
 (bin:defbinary envelope-header (:byte-order :little-endian)
@@ -83,26 +96,34 @@
   (path (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) ((checked-field-length length 2048)))))
 
 (defun encode-layout (record)
-  (let* ((*layout-input* nil)
-         (data (fs:with-output-to-sequence (s)
-                 (bin:write-binary record s))))
-    (make-array (length data) :element-type '(unsigned-byte 8) :initial-contents data)))
+  (let ((*layout-input* nil) (*layout-output-tail* nil) (*layout-output-tail-position* nil))
+    (let ((header (fs:with-output-to-sequence (stream)
+                    (let ((*layout-output-stream* stream)) (bin:write-binary record stream)))))
+      (when (and *layout-output-tail* (/= (length header) *layout-output-tail-position*))
+        (fail 'corrupt-state "Deferred payload must be the final field"))
+      (if *layout-output-tail*
+          (concatenate '(simple-array (unsigned-byte 8) (*)) header *layout-output-tail*)
+          (make-array (length header) :element-type '(unsigned-byte 8) :initial-contents header)))))
 
-(defun decode-layout (type data)
+(defun decode-layout (type data &key (start 0) (end (length data)))
   (handler-case
-      (fs:with-input-from-sequence (s data)
-        (let* ((*layout-input* s) (*layout-input-size* (length data))
-               (record (bin:read-binary type s)))
-          (unless (= (file-position s) (length data))
-            (fail 'corrupt-state "Trailing bytes in binary layout ~S" type))
-          record))
+      (progn
+        (unless (<= 0 start end (length data)) (fail 'corrupt-state "Invalid layout slice"))
+        (fs:with-input-from-sequence (stream data :start start :end end)
+          (let* ((*layout-input* stream) (*layout-input-size* end) (*layout-input-data* data)
+                 (record (bin:read-binary type stream)))
+            (unless (= (file-position stream) end)
+              (fail 'corrupt-state "Trailing bytes in binary layout ~S" type))
+            record)))
     (error () (fail 'corrupt-state "Invalid or truncated binary layout ~S" type))))
 
 (defun encode-record (kind record)
   (envelope kind (encode-layout record)))
 
 (defun decode-record (data kind type &optional (maximum 4096))
-  (decode-layout type (decode-envelope data kind maximum)))
+  ;; Decode directly inside the validated frame, keeping only the final payload
+  ;; copy. Recovery and request buffers remain capped independently of disk size.
+  (decode-layout type data :start 16 :end (checked-envelope-end data kind maximum)))
 
 ;; Kinds 7/8/9 belonged to the removed journal-segment uploader. Do not reuse.
 ;; Kind 10 reuses FRONTIER-LAYOUT for the safely reclaimed journal prefix.

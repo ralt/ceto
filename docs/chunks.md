@@ -116,8 +116,9 @@ selected checksummed record once. Preparing another chunk does not rescan the
 journal payload prefix. Fully superseded historical records do not need to be
 uploaded. No disk formats change. FLUSH and work selection still scan the bounded
 metadata overlay, so very large index budgets have a CPU cost. Payload fields use
-lisp-binary custom bulk octet reads/writes; fixed headers stay declarative and
-allocation bounds and version-1 bytes remain unchanged.
+lisp-binary custom fields with bounded array copies, avoiding the generic
+in-memory stream byte loops. Fixed headers stay declarative, and allocation
+bounds and version-1 bytes remain unchanged.
 
 Each worker has one bounded chunk plus one bounded journal frame and codec/
 transport scratch allocations. The durable prepared copies reserve up to sixteen

@@ -17,13 +17,14 @@
   (ic:ub32ref/be (ic:digest-sequence :crc32 buffer :start start :end end) 0))
 
 (defun envelope (kind payload)
-  ;; CETO, version:u32, kind:u32, payload-length:u32, payload, CRC32:u32.
-  (let ((prefix (concatenate 'octets
-                            (encode-layout (make-envelope-header :kind kind :payload-size (length payload)))
-                            payload)))
-    (concatenate 'octets prefix (encode-layout (make-checksum-layout :value (crc32 prefix))))))
+  ;; One bounded frame allocation; fixed fields still use declarative codecs.
+  (let* ((end (+ 16 (length payload))) (data (bytes (+ end 4))))
+    (replace data (encode-layout (make-envelope-header :kind kind :payload-size (length payload))))
+    (replace data payload :start1 16)
+    (replace data (encode-layout (make-checksum-layout :value (crc32 data 0 end))) :start1 end)
+    data))
 
-(defun decode-envelope (data kind &optional (maximum 4096))
+(defun checked-envelope-end (data kind maximum)
   (unless (<= 20 (length data) maximum)
     (fail 'corrupt-state "Binary envelope exceeds its size bound"))
   (let ((header (decode-layout 'envelope-header (subseq data 0 16)))
@@ -32,7 +33,10 @@
                  (= (envelope-header-payload-size header) (- (length data) 20))
                  (= (checksum-layout-value checksum) (crc32 data 0 (- (length data) 4))))
       (fail 'corrupt-state "Invalid or unsupported Ceto record (kind ~D)" kind))
-    (subseq data 16 (- (length data) 4))))
+    (- (length data) 4)))
+
+(defun decode-envelope (data kind &optional (maximum 4096))
+  (subseq data 16 (checked-envelope-end data kind maximum)))
 
 (defun read-small-file (path)
   (with-open-file (s path :element-type '(unsigned-byte 8))

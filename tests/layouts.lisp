@@ -52,3 +52,21 @@
       (is (equalp data (ceto::chunk-data-layout-data (ceto::decode-record encoded 14 'ceto::chunk-data-layout (+ 1048576 72))))))
     (signals corrupt-state (ceto::encode-layout (ceto::make-write-layout :length 1048577 :data data)))
     (signals corrupt-state (ceto::encode-layout (ceto::make-write-layout :length 1 :data data)))))
+
+(test bulk-payload-slices-and-library-compatibility
+  (let* ((data (filled 8192 37))
+         (record (ceto::make-write-layout :sequence 3 :offset 4096 :length 8192 :data data))
+         (encoded (ceto::encode-layout record))
+         (padded (concatenate 'octets (filled 13 99) encoded (filled 7 88)))
+         (end (+ 13 (length encoded))))
+    (is (equalp data (ceto::write-layout-data
+                      (ceto::decode-layout 'ceto::write-layout padded :start 13 :end end))))
+    (signals corrupt-state (ceto::decode-layout 'ceto::write-layout padded :start 13 :end (1- end)))
+    (signals corrupt-state (ceto::decode-layout 'ceto::write-layout padded :start 13 :end (1+ end)))
+    (signals corrupt-state (ceto::decode-layout 'ceto::write-layout padded :start -1 :end end))
+    (is (equalp encoded (fs:with-output-to-sequence (stream) (bin:write-binary record stream))))
+    (fs:with-input-from-sequence (stream encoded)
+      (is (equalp data (ceto::write-layout-data (bin:read-binary 'ceto::write-layout stream)))))
+    (let ((frame (ceto::encode-record 4 record)))
+      (setf (aref frame 100) (logxor (aref frame 100) 1))
+      (signals corrupt-state (ceto::decode-record frame 4 'ceto::write-layout 9000)))))
