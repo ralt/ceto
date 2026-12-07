@@ -12,8 +12,7 @@
 
 (defun crc32 (buffer &optional (start 0) (end (length buffer)))
   "IEEE CRC-32: accidental corruption detection, not authentication."
-  ;; Ironclad returns the digest in big-endian order; the Ceto disk field stores
-  ;; that numeric checksum little-endian. Keep the existing format unchanged.
+  ;; Ironclad returns big-endian bytes; the disk field stores the number LE.
   (ic:ub32ref/be (ic:digest-sequence :crc32 buffer :start start :end end) 0))
 
 (defun envelope (kind payload)
@@ -61,7 +60,7 @@
     (sb-posix:fsync s)))
 
 (defun replace-durable-file (path data)
-  ;; A unique temporary file avoids truncating the previous recovery frontier.
+  ;; A unique temporary file avoids truncating the previous metadata file.
   (let ((temporary (make-pathname :name (format nil "tmp-~{~2,'0X~}"
                                                (coerce (new-id) 'list))
                                  :type nil :defaults path)))
@@ -71,3 +70,8 @@
     (boundary :metadata-renamed)
     (sync-directory (make-pathname :name nil :type nil :defaults path))
     (boundary :directory-synced)))
+
+(defun read-exact (stream count)
+  (let ((data (bytes count)))
+    (unless (= count (read-sequence data stream)) (fail 'corrupt-state "Short local storage read"))
+    data))

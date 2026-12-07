@@ -76,7 +76,7 @@ Run the separate userspace NBD harness with libnbd installed (`libnbd0` on Debia
 ./scripts/test-nbd.sh
 ```
 
-This exercises the actual journal/session implementation through a private Unix
+This exercises the actual cache/session implementation through a private Unix
 socket, including write backpressure, protocol errors and crash recovery. It does
 not attach host block devices. See [NBD operations and limits](nbd.md).
 

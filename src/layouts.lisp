@@ -42,7 +42,7 @@
 
 (bin:defbinary envelope-header (:byte-order :little-endian)
   (signature #x4f544543 :type (bin:magic :actual-type (unsigned-byte 32) :value #x4f544543))
-  (version 1 :type (bin:magic :actual-type (unsigned-byte 32) :value 1))
+  (version 2 :type (bin:magic :actual-type (unsigned-byte 32) :value 2))
   (kind 0 :type (unsigned-byte 32))
   (payload-size 0 :type (unsigned-byte 32)))
 
@@ -62,29 +62,6 @@
   (cache (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
   (owner (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
   (sector 0 :type (unsigned-byte 32)))
-
-(bin:defbinary journal-layout (:byte-order :little-endian)
-  (volume (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
-  (cache (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
-  (generation (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
-  (size 0 :type (unsigned-byte 64))
-  (sector 0 :type (unsigned-byte 32)))
-
-(bin:defbinary write-layout (:byte-order :little-endian)
-  (sequence 0 :type (unsigned-byte 64))
-  (offset 0 :type (unsigned-byte 64))
-  (length 0 :type (unsigned-byte 32))
-  (data (make-array 0 :element-type '(unsigned-byte 8))
-        :type (bin:custom :reader (lambda (stream) (read-bounded-octets stream length 1048576))
-                          :writer (lambda (data stream) (write-bounded-octets data stream length 1048576))
-                          :lisp-type (simple-array (unsigned-byte 8) (*)))))
-
-(bin:defbinary frontier-layout (:byte-order :little-endian)
-  (volume (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
-  (cache (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
-  (generation (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
-  (sequence 0 :type (unsigned-byte 64))
-  (end 0 :type (unsigned-byte 64)))
 
 (bin:defbinary owner-layout (:byte-order :little-endian)
   (volume (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
@@ -125,8 +102,6 @@
   ;; copy. Recovery and request buffers remain capped independently of disk size.
   (decode-layout type data :start 16 :end (checked-envelope-end data kind maximum)))
 
-;; Kinds 7/8/9 belonged to the removed journal-segment uploader. Do not reuse.
-;; Kind 10 reuses FRONTIER-LAYOUT for the safely reclaimed journal prefix.
 (bin:defbinary chunk-catalog-layout (:byte-order :little-endian)
   (volume (bytes 16) :type (simple-array (unsigned-byte 8) (16)))
   (cache (bytes 16) :type (simple-array (unsigned-byte 8) (16)))
@@ -166,3 +141,20 @@
   (entry-limit 0 :type (unsigned-byte 32))
   (aging-interval 0 :type (unsigned-byte 32))
   (chunk-size 0 :type (unsigned-byte 32)))
+
+;; Version 2 local block-device metadata. No payload journal or commit frontier.
+(bin:defbinary cache-device-layout (:byte-order :little-endian)
+  (volume (bytes 16) :type (simple-array (unsigned-byte 8) (16)))
+  (cache (bytes 16) :type (simple-array (unsigned-byte 8) (16)))
+  (size 0 :type (unsigned-byte 64))
+  (sector 0 :type (unsigned-byte 32))
+  (block-size 65536 :type (unsigned-byte 32))
+  (slots 0 :type (unsigned-byte 32))
+  (device-bytes 0 :type (unsigned-byte 64)))
+
+(bin:defbinary cache-slot-layout (:byte-order :little-endian)
+  (cache (bytes 16) :type (simple-array (unsigned-byte 8) (16)))
+  (offset #xffffffffffffffff :type (unsigned-byte 64))
+  (slot 0 :type (unsigned-byte 32))
+  (sequences (make-array 128 :element-type '(unsigned-byte 64) :initial-element 0)
+             :type (simple-array (unsigned-byte 64) (128))))

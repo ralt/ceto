@@ -7,7 +7,7 @@ actual evidence.
 - Preserve Ceph RBD features and replication; work outside the Ceph source tree.
 - Optimize for Ceph BlueStore as the primary consumer. General-purpose support
   must not add unnecessary work to the Ceph data path. Keep application payload
-  integrity separate from Ceto's own journal and recovery-metadata correctness.
+  integrity separate from Ceto's own mapping and recovery-metadata correctness.
 - Use Common Lisp on SBCL for the native NBD service and provider-neutral
   object-storage adapters. Support live inspection and operational changes.
 - Rely on the ecosystem: look for established libraries and existing tools
@@ -36,24 +36,27 @@ actual evidence.
 - Swank is approved as a runtime dependency for Emacs inspection. Keep its
   listener opt-in and bound to loopback; remote access uses SSH forwarding.
 - SBCL's bundled `sb-bsd-sockets` is approved for the native Unix-socket NBD layer.
-- Match LOCAL-DISK durability. Flush to the local journal; upload asynchronously.
-- Do not build Ceto-to-Ceto journal replication. Redundancy and disk-loss
+- Match LOCAL-DISK durability. Flush the local cache block device; upload asynchronously.
+- Do not build a second replication system in Ceto. Redundancy and disk-loss
   recovery belong to the consumer, initially Ceph.
 - Losing a dirty cache must fail attachment, never silently roll the OSD back
   to an older remote disk image. Design dirty identity/ownership before the data path.
-- Store remote payloads as fixed chunks keyed by disk offset. Compact pending
-  writes locally before conditional replacement; do not upload journal segments.
+- Store remote payloads as fixed chunks keyed by disk offset. Combine current
+  local sectors before conditional replacement; upload current chunks.
   Bound upload concurrency and prepared jobs. Prefer aging LFU with probation
   for the clean SSD payload cache; never evict unpublished dirty data.
 - Protect disk formats and acknowledged writes before optimizing throughput.
 - Bound dirty data and verify crash recovery; never hide corruption as zeros.
-- Do not use in-memory upload queues. Derive pending uploads from the durable
-  journal and persisted publication progress; keep only the active bounded batch
-  in memory. A restart must recover pending work from disk.
+- Do not use in-memory upload queues. Derive pending uploads from persisted
+  cache-slot maps and the durable publication catalog; retain only the active
+  bounded batch in memory. A restart must recover pending work from disk.
+- There is no payload journal or commit log. Write directly into the cache
+  block device and flush its data and mapping metadata together. Sparse regular
+  files are test devices. No legacy-format compatibility or migration is needed.
 - RAM must have its own budget, independent of logical volume size and local
-  SSD/journal capacity. Never retain the whole journal/SSD payload set in RAM. Bound indexes, cached
-  payloads, recovery buffers and pending requests separately; stream recovery
-  instead of loading the journal into memory. Validate these bounds before
+  SSD capacity. Never retain the whole SSD payload set in RAM. Bound indexes, cached
+  payloads, recovery buffers and pending requests separately; stream slot metadata
+  instead of loading cache payloads into memory. Validate these bounds before
   increasing disk capacity or adding the NBD data path.
 - Keep operational statistics bounded and inspectable from Lisp. Distinguish
   API calls, dispatched requests, successful payload bytes and externally measured
@@ -61,22 +64,23 @@ actual evidence.
 - Use seeded stress tests, byte models and meaningful fault tests. Preserve
   failed fixtures. Containers on one host do not prove machine-loss tolerance.
 - Run the harness and stress tests locally. Do not configure GitHub Actions.
-- The current lab uses sparse files directly. The Lisp persistence library has
-  a journal, coherent sector overlay, same-host dirty-session recovery and an
-  in-memory object-store test backend plus bounded S3/Azure/GCS object primitives.
-  A native Unix-socket NBD server exercises that library. An offset-based
-  chunk uploader merges durable writes locally and conditionally replaces
-  offset-based objects with bounded concurrency and disk-prepared jobs. The
-  journal-segment uploader was removed. See docs/chunks.md for the protocol and
-  current limits. An optional clean SSD cache uses aging LFU with probation and
-  separate disk/metadata limits; see docs/clean-cache.md. A bounded, discardable
-  RAM catalog cache verifies selected metadata on disk; see docs/catalog-cache.md.
-  The private KVM lab compares direct and Ceto-backed Ceph OSDs with PostgreSQL
-  on real RBD; see docs/integration.md and docs/postgresql-findings.md. Keep all
-  module loading, device formatting and mounts inside its guarded guest. Clean
-  detach and distributed fencing remain unfinished.
-  Recovery requires a unique Linux machine ID and the original private cache path;
-  never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.
+- The persistence engine uses a fixed-capacity SSD block device with bounded
+  slot mappings, in-place sector writes and a single device flush. Ownership and
+  the remote publication catalog remain in the original private metadata
+  directory. Recovery requires the original device, directory and Linux machine
+  identity; copied devices/directories and shared filesystems are not fenced.
+  Unflushed writes may survive a restart, as on a normal disk. Recovered dirty
+  bytes get a fresh sequence above pending upload snapshots; disposable clean
+  copies are invalidated on restart. See docs/persistence.md.
+- The bounded offset-chunk uploader and S3/Azure/GCS adapters retain conditional
+  publication and disk-prepared active jobs. Published sectors become clean only
+  after durable catalog replacement; newer in-place writes remain dirty. Cache
+  policy is aging LFU with probation; dirty slots cannot be evicted.
+- The private KVM lab compares direct and Ceto-backed Ceph OSDs with PostgreSQL
+  on RBD. Use loop block devices for Ceto's caches, backed by fresh sparse test
+  files. Keep module loading, device formatting and mounts inside its guarded
+  guest. Preserve exact fixture ownership and failed evidence. Clean detach and
+  distributed fencing remain unfinished.
 - `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;
   scope fixture cleanup to exact IDs created by the test.
 - Work directly on `main` for now; do not create development branches unless the

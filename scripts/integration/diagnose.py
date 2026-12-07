@@ -104,7 +104,17 @@ def restore_mode(lab, original, report, mode):
         def azure_ready():
             with socket.create_connection(('127.0.0.1',11000),timeout=1):return True
         bench.wait_for(azure_ready)
-        lab.service = bench.Service(lab.root, 'ceto-' + report['attempt'], 1048576, cache_directory=original/'cache')
+        cache_devices = report['cache-devices']
+        bench.run(['modprobe','loop'])
+        for i, device in enumerate(cache_devices):
+            name = Path(device).name
+            assert not (Path('/sys/block') / name / 'loop/backing_file').exists()
+            path = original / f'cache-{i}.raw'
+            assert path.is_file()
+            bench.run(['losetup','--sector-size','4096',device,str(path)])
+            assert (Path('/sys/block') / name / 'loop/backing_file').read_text().strip() == str(path)
+            lab.loops.append(device)
+        lab.service = bench.Service(lab.root, 'ceto-' + report['attempt'], 1048576, cache_devices, cache_directory=original/'cache')
         bench.run(['modprobe','nbd','nbds_max=3','max_part=0'])
         for i in range(3):
             device='/dev/nbd'+str(i)
@@ -126,7 +136,7 @@ def main(args):
     bench.guard(args.run_id)
     original=Path('/state/results')/args.attempt
     old=json.loads((original/'report.json').read_text())
-    assert old['passed'] and old['run-id']==args.run_id
+    assert old['passed'] and old['run-id']==args.run_id and old['storage-format']==2
     assert old['machine-id']==Path('/etc/machine-id').read_text().strip()
     output=Path('/state/results')/args.diagnostic
     output.mkdir()
@@ -208,7 +218,7 @@ def main(args):
                 row=measure(lab,output,'ceto-writes-upload-off','tpcb.sql',10,args.transactions,device)
                 report['cases'].append(row)
                 write_batches+=1
-                assert all(o['session']['journal-used']<67108864 for o in row['ceto_after']['osds'])
+                assert all(o['session']['dirty-bytes']<=67108864 for o in row['ceto_after']['osds'])
                 assert lab.service.command('upload-on')=='OK'
                 lab.service.drain()
                 row=measure(lab,output,'ceto-writes-upload-on-warm','tpcb.sql',10,args.transactions,device)

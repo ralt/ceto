@@ -67,18 +67,19 @@ credentials or request histories:
 ```lisp
 (ceto:session-state *session*)
 (ceto:nbd-server-state *server*)
-(ceto:clean-cache-state *session*)
+(ceto:cache-state *session*)
 (ceto:catalog-cache-state *session*)
 (ceto/cloud:store-state *store*)
 ```
 
-Session state includes journal bytes used/budget, index entries/limit, accepted
-and durable sequence numbers, unflushed bytes and failure status. These describe
-local persistence; journal-used excludes the reclaimed sparse prefix, while
-journal-end is the increasing logical file offset. Inspect `(ceto:uploader-state
-*uploader*)` for configured workers, active/peak slots, completed chunk publications
-and the last error type. See [offset-based chunks](chunks.md). NBD state includes queued requests/bytes, peaks, capacity waiting
-and I/O failures. S3 state includes transfer limits and active/peak transfers.
+Session state includes device slots, dirty slots/sectors/bytes and admission
+limits, accepted/flushed sequences, actual device flushes and redundant flushes,
+cache counters and failure status. These describe local state, not remote stored
+bytes. Inspect `(ceto:uploader-state *uploader*)` for configured workers,
+active/peak slots, completed publications and the last error type. See
+[offset-based chunks](chunks.md). NBD state includes queued requests/bytes,
+peaks, capacity waiting and IO failures. Store state includes transfer limits
+and active/peak transfers.
 
 Session and cloud-store snapshots also contain `:statistics`, with `:elapsed-seconds` and
 an `:operations` association list. READ/WRITE/FLUSH are session API calls;
@@ -135,7 +136,7 @@ not confirmed billable requests. Discounts, free allowances, tiered pricing,
 minimum storage durations, version history, replication, retrieval charges and
 taxes are not modeled. Successful downloaded bytes are not automatically billed
 as egress: routing and provider policy determine that. Logical disk size and
-local journal size are not remote stored bytes.
+local cache size are not remote stored bytes.
 
 The current storage implementation and test evidence are described in
 [S3 primitives](s3.md) and [validation](validation.md).

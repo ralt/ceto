@@ -4,7 +4,7 @@
   (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams)
                     (#:sock #:sb-bsd-sockets))
   (:export #:configure-catalog-cache #:catalog-cache-state
-           #:configure-clean-cache #:clean-cache-state
+           #:cache-state #:clear-clean-cache
            #:start-uploader #:stop-uploader #:notify-uploader #:upload-next-chunk #:uploader-state
            #:start-swank-server #:stop-swank-server #:swank-server-state
            #:statistics-snapshot #:session-state
@@ -15,8 +15,6 @@
            #:cache-volume #:cache-id #:cache-size #:cache-sector-size
            #:object-read #:object-replace #:make-memory-store
            #:create-volume #:mark-dirty
-           #:open-journal #:append-write #:flush-journal #:replay-journal
-           #:close-journal #:journal-used #:journal-durable-sequence
            #:start-nbd-server #:stop-nbd-server #:nbd-server-state #:notify-nbd-capacity
            #:set-session-limits
            #:open-volume-session #:session-write #:session-read #:session-flush #:close-volume-session))

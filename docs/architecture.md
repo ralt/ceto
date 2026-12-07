@@ -2,149 +2,105 @@
 ---
 # Architecture
 
-## Purpose
-
-Ceto is a general-purpose object-storage-backed block volume with a local SSD
-write-back tier. Size SSDs for hot data and pending uploads; keep bulk capacity
-in object storage. A Common Lisp service on SBCL will expose NBD volumes with
-provider-neutral adapters for Amazon S3, Azure Blob Storage and Google Cloud
-Storage (GCS).
+Ceto exposes object-backed Linux disks through NBD. A local SSD block device
+holds active data and incoming writes; object storage supplies bulk capacity.
+Applications keep their existing storage stack.
 
 ```text
 Block-device consumer -> Linux NBD -> Ceto
-                                      |-> local SSD: hot blocks + journal
-                                      |-> object storage: bulk disk data
+                                      |-> local SSD: cached sectors + mappings
+                                      |-> object storage: fixed disk chunks
 ```
 
-Ceph BlueStore is the first consumer. Supplying its disks from outside Ceph
-preserves unmodified RBD, snapshots, clones and replication. Disk contents stay
-opaque to Ceto.
+## Local-disk durability
 
-## The main tradeoff: local-disk durability
+**Writes stay local. A flush syncs the SSD. Uploads happen in the background.**
 
-**Flushes save data to the local SSD. Uploads happen in the background.**
+Incoming writes update cached sectors in place. Their mapping metadata lives on
+the same device, so one device flush makes both durable. Repeated overwrites do
+not create a growing write history. Writes to uncached regions also stay local;
+the uploader fetches any missing bytes when it assembles a remote chunk.
 
-Ceto confirms a flush once the writes are safely stored on the SSD and can be
-recovered after a restart. It combines pending changes before uploading them
-to object storage.
+The SSD remains essential until publication finishes. Losing a dirty cache must
+fail attachment rather than silently restore an older remote image. Redundancy
+and recovery from a failed disk belong to the consumer. With Ceph, replication
+provides the surviving copies needed to rebuild the OSD.
 
-Reads use the newest data, taking it from the local SSD when available and
-fetching the rest from object storage. See [how uploads are organized](chunks.md#why-this-layout).
-
-This keeps object-storage round trips off the normal flush path. In exchange,
-the SSD holds essential data until upload completes. It cannot be discarded
-while dirty.
-
-| Event | Required behaviour |
+| Event | Behaviour |
 | --- | --- |
-| Restart with local disk intact | Replay the journal and resume; successful flushes survive if the disk honours persistence |
-| Lose a dirty local disk | Fail attachment; unuploaded writes are lost from that volume |
-| Clean detach after complete upload | Allow attachment elsewhere after identity and ownership checks |
+| Restart with the original device and metadata intact | Recover slot mappings and resume; flushed writes survive if the device honours persistence |
+| Lose a dirty cache | Refuse attachment; the consumer must rebuild the disk |
+| Unflushed write at a crash | Some or all of it may survive, as on a normal disk |
+| Clean detach and attachment elsewhere | Unfinished; ownership checks remain required |
 
-Ceto provides no independent protection against local disk loss. With Ceph,
-replicas and recovery supply that protection, within Ceph's placement and failure
-limits. Other consumers need their own redundancy or must accept that risk.
+## Cache slots and capacity
 
-Synchronous remote commits would add object-storage latency to flushes.
-Replicating Ceto journals would add another distributed storage protocol.
-We choose local-disk durability and accept recovery by the consumer after disk loss.
+The local device has a fixed number of 64 KiB payload slots. A small on-device
+mapping table identifies their logical offsets and present sectors. Missing
+local sectors are read from object storage; only known remote holes become
+zeros. There is no payload journal or commit log.
 
-## Never silently restore a stale disk
+Clean slots use aging LFU with probation. Frequently accessed regions resist
+one-off scans, and old heat gradually decays. Dirty slots cannot be evicted.
+Once their bytes are published safely, they can remain cached or be reused.
+
+The slot size trades mapping overhead for granularity: a scattered small write
+can reserve a whole slot. Logical sector size remains independent. Dirty space,
+slot metadata, concurrent reads, active uploads and NBD requests all have their
+own limits. RAM never retains the SSD's payload set.
+
+When dirty limits are reached, write admission waits for publication or an
+explicit limit increase. Reads and flushes must remain available. Background
+network operations, hashing and publication syncs run outside foreground write
+locks; copying a bounded local snapshot still needs synchronization.
+
+## Remote chunks and uploads
+
+Each object represents a fixed disk region, named by its starting offset. The
+bounded uploader combines current local sectors with any required remote bytes,
+then conditionally replaces that object. The catalog becomes durable before
+covered sectors become clean. Newer writes remain dirty.
+
+The tradeoff is replacing a whole object after small changes. Larger chunks
+reduce request counts; smaller chunks reduce extra transfer. Chunk size needs
+workload measurements, rather than a presumed relationship to Ceph's sector size.
+
+Only active jobs have prepared disk snapshots. Pending work comes from durable
+slot mappings and the publication catalog, not an in-memory upload queue. The
+private metadata directory holds ownership records and that catalog; recovery
+needs both it and the original cache device.
+
+## Integrity and ownership
 
 Ceph BlueStore is the primary target for performance and integrity decisions.
-It already checks application data, so trusted clean-cache hits rely on those
-consumer checks instead of rehashing a whole chunk for every small read. Ceto
-checks its own recovery metadata and verifies remote downloads and upload merges.
-Other consumers need to provide their own application-data integrity checks.
-See [the clean-cache integrity model](clean-cache.md#integrity-restart-and-bounds).
+It already checks application data, so Ceto's steady-state local reads use the
+requested sectors directly. Ceto validates its own mapping and ownership metadata
+and verifies downloaded objects. Other consumers need their own application-data
+integrity checks.
 
-The remote image can lag behind successful flushes. Reattaching it after losing
-a dirty SSD would silently roll the volume back.
+After restart, disposable clean copies are invalidated. Recovered dirty sectors
+receive a fresh sequence above existing upload snapshots, preventing an old job
+from cleaning newer in-place bytes. Corrupt required metadata fails attachment.
+See [the persistence details](persistence.md) and [cache policy](clean-cache.md).
 
-Before acknowledging writes durable only locally, establish a persistent remote
-dirty marker tied to the volume and cache identity. This is a prerequisite for
-a write-back session, not a remote request per flush. Missing required local state
-must fail attachment; Ceph then needs an explicit OSD replacement/rebuild.
+Before writable attachment, Ceto conditionally establishes a remote dirty marker
+bound to the cache and owner. Local locks cover both the device and metadata
+directory. Ownership also checks the Linux machine identity and original paths.
+These are same-host recovery rules, not distributed fencing or protection against
+cloned devices and hosts.
 
-Each volume needs one fenced writer. The first library implements a local cache
-lock, clean-to-dirty conditional publication and journal recovery. A persisted
-owner record permits matching same-host/cache-path restarts. Different hosts,
-paths, owners or journals fail attachment; distributed takeover is unsupported.
-Missing or corrupt committed bytes must produce errors, never fabricated zeros.
-Reclaim journal records only after
-publishing their remote payloads and recovery metadata safely.
+## Implementation and validation
 
-## Store current disk chunks, not a write history
+The native service runs on SBCL, with provider-neutral adapters for Amazon S3,
+Azure Blob Storage and Google Cloud Storage. An opt-in loopback Swank listener
+supports live inspection, profiling and operational changes. Bounded counters
+track local state and provider requests; cost estimates require explicit rates
+and inventory inputs.
 
-Each remote object holds a fixed region of the disk, named by its starting
-offset. We merge repeated writes locally and upload the resulting chunk in the
-background. This avoids paying to upload every intermediate overwrite and avoids
-replaying a remote journal to find the current disk contents.
+The [validation record](validation.md) distinguishes local correctness tests,
+process crashes and the real kernel NBD/Ceph/PostgreSQL lab. Power-loss behaviour,
+live-cloud performance, distributed takeover and production deployment remain
+unverified or unfinished.
 
-The cost is replacing a whole chunk even for a small update. If the rest of that
-chunk is absent locally, Ceto must download it first. Small chunks reduce this
-extra traffic; larger chunks reduce request counts. Chunk size needs workload
-measurements rather than a presumed relationship to Ceph's sector size.
-
-A fixed worker limit bounds upload concurrency, buffers and prepared disk copies.
-Dirty data stays protected until publication is safe; clean cached chunks should
-use aging LFU with probation to resist scans. Cache policy never authorizes
-throwing away unpublished writes. The optional [clean cache](clean-cache.md)
-implements this policy with independent disk and metadata budgets.
-
-See [the chunk design](chunks.md) for readable tradeoffs followed by persistence,
-recovery, concurrency and memory details.
-
-## Capacity and operating costs
-
-- RAM has a separate budget. Disk capacity must not imply an equally large RAM
-  allocation. Keep payloads on SSD; bound index entries, read buffers, recovery
-  memory and pending requests independently of volume and journal capacity.
-- Cold reads depend on object-storage latency and availability. Scans such as
-  Ceph scrub and backfill can displace useful cached data.
-- Uploads must keep up over time. Reserve journal space before accepting writes;
-  pause admission at a high watermark and resume below a low watermark. Bound
-  waiting requests and reserve headroom so accepted writes can still flush
-  locally. Separate admission from request handling; a full input queue can
-  still stall later requests on that socket. See [write backpressure](design-notes.md#write-backpressure).
-- Keeping Ceph replication also keeps its capacity cost: a size-3 pool stores
-  roughly three remote payload copies before compression and metadata/log overhead.
-- Savings require fewer or smaller instances. Emptying SSDs bundled with the
-  same instances does not itself reduce the bill.
-
-## Service design and status
-
-Use SBCL's live environment to inspect volumes, diagnose blocked work and change
-operational policies without restarting. An opt-in loopback Swank listener
-connects Emacs to the running process. Bounded per-session and per-store
-[counters](operations.md) expose capacity, local durability and request usage.
-Cost estimates combine observed attempts with explicit pricing and inventory;
-logical volume size does not measure remote storage consumption.
-
-SBCL's native compiler, specialized arrays, type declarations and profiling tools
-let measured hot paths be optimized within the same dynamic system. Implement a
-limited native NBD server so Ceto owns request scheduling and bounded queues.
-The tradeoffs are owning protocol conformance, cloud-provider adapters and SDK
-integration, and measuring GC latency under load. Journal formats and durability
-rules remain explicit, versioned contracts.
-
-A sparse-file Ceph lab exists. Separate SBCL/NBD and object-storage prototypes
-passed [feasibility checks](validation.md#sbcl-service-evaluation). A production
-service launcher remains unfinished. A
-[persistence library](persistence.md) now
-implements identity files, local locking, bounded journal append and flush/replay,
-plus a coherent local read overlay with seeded byte-model and process-kill tests.
-Remote marker tests use memory, [S3](s3.md) and [Azure/GCS backends](cloud-adapters.md),
-including HTTP claim/reconciliation tests against local emulators. Same-host dirty-session recovery is tested separately;
-a [native Unix-socket NBD server](nbd.md) connects READ, WRITE and FLUSH to that
-session API with bounded queues and separate admission/read workers. Distributed
-ownership and clean detach remain unfinished. The [private VM lab](integration.md)
-exercises kernel NBD, real Ceph OSDs and PostgreSQL on replicated RBD. The [offset-chunk implementation](chunks.md)
-locally merges writes, conditionally replaces chunks, serves remote reads and
-reclaims published journal prefixes.
-A [bounded RAM metadata cache](catalog-cache.md) avoids repeated full-catalog
-lookups while keeping disk authoritative. Existing results do not prove
-machine-loss safety.
-
-[Protocol details](design-notes.md) · [Validation evidence](validation.md) ·
-[Existing alternatives](alternatives.md) · [Lab](https://github.com/ralt/ceto#readme)
+[Protocol details](design-notes.md) · [Upload protocol](chunks.md) ·
+[Operations](operations.md) · [Alternatives](alternatives.md)

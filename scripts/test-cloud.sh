@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export XDG_CACHE_HOME="${CETO_LISP_CACHE:-/tmp/ceto-lisp-cache}"
-exec python3 tests/cloud.py
+exec python3 tests/cloud.py "$@"

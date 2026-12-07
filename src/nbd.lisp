@@ -118,7 +118,7 @@
     (error (e) (nbd-stop-connection connection e))))
 
 (defun nbd-request-errno (session request)
-  (let* ((cache (journal-cache (volume-session-journal session)))
+  (let* ((cache (volume-session-cache session))
          (offset (nbd-request-offset request)) (length (nbd-request-length request))
          (type (nbd-request-type request)) (sector (cache-sector-size cache)))
     (cond
@@ -244,7 +244,7 @@ ownership transfer, remote drain, implicit flush, TCP or kernel attachment."
           (error e))))))
 
 (defun stop-nbd-server (server)
-  "Stop accepting and disconnect clients; retain the session and dirty journal."
+  "Stop accepting and disconnect clients; retain the session and dirty cache."
   (let ((connection (sb-thread:with-mutex ((nbd-server-mutex server))
                       (setf (nbd-server-stopped server) t)
                       (nbd-server-connection server))))
@@ -268,7 +268,7 @@ ownership transfer, remote drain, implicit flush, TCP or kernel attachment."
   server)
 
 (defun nbd-server-state (server)
-  "Bounded inspection snapshot; never includes request or journal payloads."
+  "Bounded inspection snapshot; never includes request or cache payloads."
   (sb-thread:with-mutex ((nbd-server-mutex server))
     (let ((connection (or (nbd-server-connection server) (nbd-server-last-connection server))))
       (append (list :stopped (nbd-server-stopped server) :failure (nbd-server-failure server)

@@ -3,6 +3,7 @@
 """Azure/Azurite and GCS/fake-gcs-server conformance with transport faults."""
 from collections import Counter
 from contextlib import closing
+import argparse
 import base64
 import http.client
 from http.server import ThreadingHTTPServer
@@ -256,9 +257,13 @@ def make_handler(context):
     return Handler
 
 
-def chunk_crash_cases(context, env):
+CRASH_POINTS = ('chunk-prepared', 'chunk-object-replaced', 'chunk-catalog-synced',
+                'cache-range-published', 'chunk-pending-removed', 'prepared-newer-write')
+
+
+def chunk_crash_cases(context, env, points=CRASH_POINTS):
     results = []
-    for point in ('chunk-prepared', 'chunk-object-replaced', 'chunk-catalog-synced', 'chunk-pending-removed', 'chunk-reclaimed-frontier', 'chunk-journal-punched'):
+    for point in points:
         directory = context.directory / point
         directory.mkdir()
         def command(mode):
@@ -294,7 +299,7 @@ def chunk_crash_cases(context, env):
     return results
 
 
-def run(provider, certificate, private_key):
+def run(provider, certificate, private_key, crash_points=CRASH_POINTS):
     context = Context(provider)
     context.create()
     server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(context))
@@ -325,7 +330,7 @@ def run(provider, certificate, private_key):
             assert context.counts[entry] == 1, (entry, context.counts)
         assert context.counts['PUT race'] == 8
         assert context.counts['GET held'] == 1
-        report['chunk-crashes'] = chunk_crash_cases(context, env)
+        report['chunk-crashes'] = chunk_crash_cases(context, env, crash_points)
         success = True
     finally:
         report['requests'] = dict(context.counts)
@@ -343,11 +348,17 @@ def run(provider, certificate, private_key):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--provider', action='append', choices=('azure', 'gcs'),
+                        help='Limit to selected providers; defaults to both')
+    parser.add_argument('--crash-point', action='append', choices=CRASH_POINTS,
+                        help='Limit SIGKILL cases; adapter checks still run')
+    args = parser.parse_args()
     certificate = RUN / 'certificate.pem'
     private_key = RUN / 'private-key.pem'
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
                     '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
                     '-keyout', str(private_key), '-out', str(certificate)],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for provider in ('azure', 'gcs'):
-        run(provider, certificate, private_key)
+    for provider in args.provider or ('azure', 'gcs'):
+        run(provider, certificate, private_key, args.crash_point or CRASH_POINTS)

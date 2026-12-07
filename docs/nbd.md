@@ -2,11 +2,10 @@
 ---
 # Native NBD server
 
-The `ceto` library can expose an already claimed volume session through a private
-Unix socket. This connects NBD requests to the real local journal and read overlay.
-Sessions support memory, S3, Azure and GCS stores. The NBD harness uses memory;
-a production launcher and Ceph integration remain unfinished. The [offset-chunk path](chunks.md)
-provides upload, remote reads and local journal prefix reclamation.
+The native service exposes a claimed volume session through a private Unix
+socket. Requests use the local block-device cache and bounded offset-chunk
+uploader. The [private VM lab](integration.md) exercises kernel NBD, Ceph RBD and
+PostgreSQL; the userspace harness below checks protocol and storage behaviour.
 
 ## Protocol and limits
 
@@ -25,11 +24,11 @@ may be retried. Invalid WRITE payloads within the request cap are drained using
 at most 64 KiB before the error reply, preserving framing for the next request.
 Oversized or truncated requests close the connection without acknowledgement.
 
-WRITE success means the session accepted and published the bytes to its overlay.
-FLUSH persists previously accepted writes and their recovery frontier locally.
+WRITE success means the session accepted bytes into its local cache slots.
+FLUSH syncs previously accepted data and mappings on the cache device.
 It does not wait for remote upload. A simple READ success header is sent only
 after the complete bounded response is available; storage failures return EIO,
-never a successful short response or fabricated zeros. A failed journal remains
+never a successful short response or fabricated zeros. A failed cache remains
 poisoned until recovery. Reply headers and payloads share one output lock, and
 64-bit request cookies are preserved unchanged.
 
@@ -42,22 +41,22 @@ one FIFO read worker. Queues include their active worker requests:
   a slot before receiving the body. An active write also needs bounded session
   copy/codec buffers; disk capacity does not change these request limits.
 - At most four READ reservations; one read worker allocates its bounded response
-  and reads one journal record at a time. The session's independent read-buffer
-  permits and metadata index cap still apply.
+  from bounded local ranges and provider objects. Independent read-buffer
+  permits and slot metadata limits still apply.
 - At most 4 KiB per option, 28 bytes per transmission header, and 64 KiB when
   draining a rejected WRITE. Thread counts do not grow with request count.
 
-When either journal capacity or index capacity prevents a write, admission waits
+When dirty-space, dirty-sector or reusable-slot limits prevent a write, admission waits
 on a condition variable without holding the session mutex. Later eligible reads
 and FLUSH requests can proceed. A slow backing read likewise leaves WRITE and
 FLUSH available. A full input queue eventually stalls the reader: this does not
 guarantee progress past arbitrary amounts of pipelined input. A client that stops
-reading replies can also block output. Kernel NBD saturation still needs testing.
+reading replies can also block output. Sustained kernel NBD saturation still needs testing.
 These are buffer/cardinality limits, not a measured hard bound on SBCL RSS or GC.
 
-Without an uploader, a full journal stays full until its budget is increased.
-With the [offset-chunk uploader](chunks.md), safe prefix reclamation releases
-journal/index capacity and automatically wakes attached NBD admission workers.
+Without an uploader, dirty slots remain pinned. With the
+[offset-chunk uploader](chunks.md), durable publication makes covered sectors
+clean and automatically wakes attached NBD admission workers.
 
 ## REPL operations
 
@@ -70,11 +69,11 @@ inode still match the path created by this server.
 
 - `(ceto:nbd-server-state server)` returns queue counts, reserved payload bytes,
   peaks, capacity-wait state and failure diagnostics, without payloads.
-- `(ceto:set-session-limits session :journal-budget bytes :index-entry-limit entries)`
-  changes limits under the session/journal locks. Omitted limits stay unchanged;
+- `(ceto:set-session-limits session :dirty-byte-budget bytes :dirty-sector-limit sectors)`
+  changes limits under the session/cache locks. Omitted limits stay unchanged;
   validation completes before either changes. Limits cannot shrink below usage.
 - `(ceto:notify-nbd-capacity server)` wakes admission after a synchronized policy
-  change; the chunk uploader also calls it after reclamation. A generation
+  change; the chunk uploader also calls it after publication. A generation
   counter prevents a notification during a failed admission attempt being lost.
 - `(ceto:stop-nbd-server server)` interrupts socket I/O, wakes capacity/queue waiters,
   and joins the workers. It retains the session, accepted writes and dirty marker;

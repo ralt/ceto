@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Userspace NBD conformance and journal integration; no kernel devices touched."""
+"""Userspace NBD conformance and direct-cache integration; no kernel devices touched."""
 import ctypes as C
 import ctypes.util
 import json
@@ -237,12 +237,12 @@ def main():
     worker.stop()
     passed("libnbd negotiates persisted 512-byte geometry independently of preferred and maximum request sizes")
 
-    worker = Worker("admission", 80 + 40 + 4096)
+    worker = Worker("admission", 65536)
     client = Raw(worker.path)
     first, second = b"A" * 4096, b"B" * 4096
     client.send(1, 1, 0, 4096, payload=first)
     assert client.reply() == (1, 0, b"")
-    client.send(1, 2, 4096, 4096, payload=second)
+    client.send(1, 2, 65536, 4096, payload=second)
     worker.await_state(lambda state: state.get("waiting-for-capacity") == "T")
     client.send(0, 3, 0, 4096)
     client.send(3, 4)
@@ -253,30 +253,30 @@ def main():
     assert replies[3] == (0, first) and replies[4] == (0, b"")
     assert worker.command("limits 1048576 65536") == "OK"
     assert client.reply() == (2, 0, b"")
-    client.send(0, 5, 4096, 4096)
+    client.send(0, 5, 65536, 4096)
     assert client.reply(4096) == (5, 0, second)
     client.close()
     worker.stop()
-    passed("full journal pauses WRITE while READ/FLUSH progress; live limit change resumes it")
+    passed("dirty-space limit pauses WRITE while READ/FLUSH progress; live limit change resumes it")
 
-    worker = Worker("chunk-reclamation", 80 + 40 + 4096)
+    worker = Worker("chunk-publication", 65536)
     client = Raw(worker.path)
     client.send(1, 1, 0, 4096, payload=first)
     assert client.reply() == (1, 0, b"")
     client.send(3, 2)
     assert client.reply() == (2, 0, b"")
-    client.send(1, 3, 4096, 4096, payload=second)
+    client.send(1, 3, 65536, 4096, payload=second)
     worker.await_state(lambda state: state.get("waiting-for-capacity") == "T")
     assert worker.command("publish") == "OK"
     # Reclamation itself must wake admission; no limit change or manual nudge.
     assert client.reply() == (3, 0, b"")
-    client.send(0, 4, 0, 8192)
-    assert client.reply(8192) == (4, 0, first + second)
+    client.send(0, 4, 0, 69632)
+    assert client.reply(69632) == (4, 0, first + bytes(61440) + second)
     client.close()
     worker.stop()
-    passed("chunk publication reclaims a full journal, wakes WRITE admission and serves mixed remote/local reads")
+    passed("chunk publication releases dirty capacity, wakes WRITE admission and serves mixed remote/local reads")
 
-    worker = Worker("bounds", 80)
+    worker = Worker("bounds", 0)
     client = Raw(worker.path)
     for cookie in range(8):
         client.send(1, cookie, 0, 4096, payload=first)
@@ -407,18 +407,21 @@ def main():
     assert client.reply() == (1, 0, b"")
     client.send(3, 2)
     assert client.reply() == (2, 0, b"")
-    with (worker.directory / "journal").open("r+b", buffering=0) as stream:
-        stream.seek(116)
+    with (worker.directory / "cache-device.raw").open("r+b", buffering=0) as stream:
+        stream.seek(4096 + 24)
         value = stream.read(1)
-        stream.seek(116)
+        stream.seek(4096 + 24)
         stream.write(bytes([value[0] ^ 1]))
-    client.send(0, 3, 0, 4096)
+    # Local reads use the trusted RAM mapping; mutations revalidate disk metadata.
+    client.send(1, 3, 0, 4096, payload=second)
     assert client.reply() == (3, 5, b"")
+    client.send(0, 4, 0, 4096)
+    assert client.reply() == (4, 5, b"")
     client.close()
     worker.stop()
-    passed("committed SSD corruption returns EIO instead of zeros or stale RAM payloads")
+    passed("damaged cache mapping rejects writes and poisons subsequent IO")
 
-    worker = Worker("stop-blocked", 80)
+    worker = Worker("stop-blocked", 0)
     client = Raw(worker.path)
     client.send(1, 1, 0, 4096, payload=first)
     worker.await_state(lambda state: state.get("waiting-for-capacity") == "T")

@@ -58,8 +58,7 @@ def interrupt(mode, directory, point, while_locked=None):
 
 
 try:
-    for point in ("partial-tail", "journal-synced", "metadata-synced",
-                  "metadata-renamed", "directory-synced", "acknowledged"):
+    for point in ("local-data-written", "local-map-written", "local-write-complete", "cache-device-synced", "acknowledged"):
         directory = FIXTURES / point
         directory.mkdir()
         run("prepare", directory, point)
@@ -68,18 +67,13 @@ try:
         REPORT["cases"].append({"point": point, "passed": True})
     directory = FIXTURES / "cross-process-lock"
     directory.mkdir()
-    run("prepare", directory, "partial-tail")
-    interrupt("hold-lock", directory, "partial-tail",
-              lambda: run("probe-lock", directory, "partial-tail"))
-    assert b"VERIFIED" in run("verify", directory, "partial-tail")
-    REPORT["cases"].append({"point": "lock-exclusion-and-release-on-kill", "passed": True})
-    for point in ("write-appended", "overlay-published", "accepted", "journal-synced", "acknowledged"):
-        directory = FIXTURES / f"session-{point}"
-        directory.mkdir()
-        run("session-prepare", directory, point)
-        interrupt("session-interrupt", directory, point)
-        assert b"VERIFIED" in run("session-verify", directory, point)
-        REPORT["cases"].append({"point": f"dirty-session-{point}", "passed": True})
+    run("prepare", directory, "lock")
+    def probe_both_locks():
+        assert b"LOCKED" in run("probe-lock", directory, "lock")
+        assert b"DEVICE-LOCKED" in run("probe-device-lock", directory, "lock")
+    interrupt("hold-lock", directory, "lock", probe_both_locks)
+    assert b"VERIFIED" in run("verify", directory, "lock")
+    REPORT["cases"].append({"point": "device-and-directory-lock-exclusion", "passed": True})
     REPORT["passed"] = True
     print(f"PASS: {len(REPORT['cases'])} process-kill cases; fixtures retained: {FIXTURES}")
 finally:

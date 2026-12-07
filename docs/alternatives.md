@@ -34,8 +34,10 @@ or physical machine-loss test was performed.
 | Native S3 and Azure adapters | S3-compatible APIs; no native Azure Blob adapter in the reviewed tree | Both, through Rust object_store | Both, through its object-storage layer |
 | SBCL inspection and live code changes | No | No | No |
 
-The table compares contracts, not implementations of equal maturity. Ceto has
-only a baseline lab and separate feasibility prototypes.
+The table records the pinned reviews above, not implementations of equal
+maturity. Current Ceto uses a native NBD service and a direct block-device cache;
+[validation](validation.md) describes the tested boundaries. Ceto protects its own
+mapping metadata and delegates live payload integrity to BlueStore.
 
 ## s3backer
 
@@ -108,7 +110,7 @@ open a fresh cache against an existing remote manifest.
 
 Its pressure policy also differs: above 95% SSD utilization, writes that need
 new local blocks return ENOSPC while overwrites of present blocks may continue.
-That bounds growth differently from reserving journal bytes and waiting for
+That bounds growth differently from pinning dirty local slots and waiting for
 safe reclamation.
 [Write admission](https://github.com/beyondoss/glidefs/blob/00b229809527db2de5f7f8b9821a6945b575bed4/glidefs/src/block/handler.rs#L1125),
 [pressure tests](https://github.com/beyondoss/glidefs/blob/00b229809527db2de5f7f8b9821a6945b575bed4/glidefs/tests/integration/ssd_pressure.rs).
@@ -130,13 +132,13 @@ boundary, with object-storage work on the barrier path.
 
 Setting `ignore_fsync = true` is not a local-disk mode: it makes the barrier a
 no-op. Pending data can still be in the in-memory segment, so this cannot
-substitute for Ceto's durable local journal. Optional leader/standby replication
+substitute for Ceto's durable local cache. Optional leader/standby replication
 adds another storage replication protocol, which is outside the chosen design.
 [Client barrier](https://github.com/Barre/ZeroFS/blob/367d0736ae9477e72a4e4f95137dd0b028ddbc3a/zerofs/src/fs/boot.rs#L294),
 [buffering and durability](https://github.com/Barre/ZeroFS/blob/367d0736ae9477e72a4e4f95137dd0b028ddbc3a/documentation/src/app/durability/page.mdx).
 
 **Fit:** the strongest candidate to trial if remote flush durability and a
-broader filesystem engine are acceptable. A local-journal mode would change
+broader filesystem engine are acceptable. A local-durability mode would change
 its persistence architecture substantially.
 
 ## Maintenance and adoption risk
@@ -166,7 +168,7 @@ accepting stale attachment is an acceptable shortcut to local latency.
 Proceed with a native SBCL engine if live inspection, dynamic changes and its
 optimization tools justify owning that engine. Use GlideFS as a design reference,
 but turn the two reproduced recovery failures into acceptance tests for Ceto
-before optimizing throughput. Add partitioned-writer, full-journal and
+before optimizing throughput. Add partitioned-writer, full-cache and
 crash-during-reclamation tests before BlueStore integration.
 
 If the priority shifts to using an existing implementation quickly, revisit

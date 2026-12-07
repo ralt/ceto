@@ -6,7 +6,7 @@ The main `ceto` ASDF system loads both adapters and their runtime dependencies.
 They implement the same whole-object read, conditional create/replace and exact
 version-checked range operations as [S3](s3.md). They can hold the volume's dirty
 ownership marker. The [offset-chunk path](chunks.md) uses them for payload
-replacement, remote-backed reads and journal prefix reclamation.
+replacement, remote-backed reads and local dirty-state publication.
 
 ## Azure Blob Storage
 

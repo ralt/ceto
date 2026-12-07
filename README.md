@@ -25,8 +25,8 @@ upload; it doesn't need to hold the whole volume.
 
 ## How it works
 
-Ceto writes incoming data to a local journal and uploads it as fixed chunks in
-object storage. Reads use the newest local data or fetch the missing chunks.
+Ceto writes directly into a local SSD cache and uploads changes as fixed chunks
+in object storage. Reads use the newest local data or fetch missing chunks.
 A bounded SSD cache keeps frequently used chunks nearby. Memory has its own
 limits, independent of volume size and SSD capacity.
 
@@ -39,7 +39,7 @@ Read [the architecture and tradeoffs](https://margaine.com/ceto/architecture.htm
 
 ## Project status
 
-Ceto is a development prototype. The journal, background uploader, SSD cache,
+Ceto is a development prototype. The block-device cache, background uploader,
 cloud adapters and native NBD server are implemented. The local integration lab
 runs real Ceph OSDs and PostgreSQL on RBD through Ceto.
 

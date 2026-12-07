@@ -8,7 +8,7 @@ same Ceph configuration using ordinary local disks:
 ```text
 PostgreSQL -> ext4 -> kernel RBD -> three replicated BlueStore OSDs
                                       |-> direct: sparse local disks
-                                      |-> Ceto: kernel NBD -> local journal/cache
+                                      |-> Ceto: kernel NBD -> local block-device cache
                                                           -> object storage
 ```
 
@@ -68,13 +68,17 @@ are 1 MiB. The direct mode uses sparse loop devices. Ceto supplies the three dis
 through kernel NBD and uploads 1 MiB offset chunks to a filesystem-backed Azurite
 instance in the guest. The engine's default chunk size remains unchanged.
 
-Each OSD has two upload workers, a 64 MiB clean LFU cache and a separately bounded
-1 MiB/1,024-entry catalog metadata cache. Use `--catalog-cache-bytes 0` to disable
-the metadata cache for a separate comparison. Bootstrap permits
-1 GiB of journal backlog; timed workloads use a 64 MiB backlog limit. Metadata
-admission remains separately capped. PostgreSQL 16 has a 128 MiB memory limit,
-16 MiB shared buffers, data checksums, fsync, synchronous commit and full-page
-writes enabled in both modes. Autovacuum is disabled for these short runs.
+Each Ceto OSD has a private 128 MiB loop block device backed by an owned sparse
+fixture. Its explicit 1,024-slot limit supplies 64 MiB of payload cache plus
+4 MiB of mapping metadata. Dirty slots share that payload cache. This exercises
+the actual block-device ioctl/flush backend; regular-file cache devices are used
+only by the separate component tests.
+
+Each OSD has two upload workers and a separately bounded 1 MiB/1,024-entry catalog
+metadata cache. Use `--catalog-cache-bytes 0` for a separate metadata comparison.
+PostgreSQL 16 has a 128 MiB memory limit and 4 MiB shared buffers, with data
+checksums, fsync, synchronous commit and full-page writes enabled in both modes.
+Autovacuum is disabled for these short runs.
 
 Scale 1 is approximately 23 MiB and scale 10 approximately 160 MiB; the report
 records actual database sizes. Both execute a TPC-B-style transaction: account,
@@ -141,28 +145,21 @@ Ceto, reach the NBD session API. A smaller eight-range hot set is primed on SSD;
 its object request counts are reported rather than assumed to be zero.
 
 Warm transaction controls compare uploads running, stopped and running again.
-The stopped interval is bounded to 200 transactions with the existing journal
+The stopped interval is bounded to 200 transactions with the existing dirty-space
 budget enforced. Uploads resume and drain afterward. Balance/history checks and
 database restart verification remain required. Separate CPU-profile passes and
-a local-only file/journal component test explain costs without mixing profiler
+a local-only file/cache component test explain costs without mixing profiler
 TPS into the headline measurements. PostgreSQL IO timing and kernel block
 counters distinguish buffer misses from requests that reached storage.
 
-To repeat only the local file/journal measurement while leaving the storage
+To repeat only the local file/cache measurement while leaving the storage
 services stopped:
 
 ```sh
 ./scripts/diagnose-postgresql.sh artifacts/integration/<run-id> --component-only
 ```
 
-To compare the same diagnostic controls with an earlier compatible runtime:
-
-```sh
-./scripts/diagnose-postgresql.sh artifacts/integration/<run-id> --runtime-ref c44cec5
-```
-
-Only `src/` comes from that existing commit; the diagnostic controls remain the
-same. The source hashes and selected revision are recorded. The current format
-must be compatible with the fixture. The retained databases receive additional
-transactions, so repeated runs are diagnostics rather than bit-identical replay.
+Diagnostics require a fresh version-2 cache fixture; there is no legacy-format
+migration. Source hashes are recorded. The retained databases receive additional
+transactions, so repeated diagnostics are not bit-identical replay.
 See [the findings](postgresql-findings.md) for results and remaining bottlenecks.

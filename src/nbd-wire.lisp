@@ -68,7 +68,7 @@
 EXPORT_NAME cannot negotiate our nondefault constraints and is refused."
   (write-sequence (encode-layout (make-nbd-greeting)) output) (finish-output output)
   (let ((flags (nbd-client-flags-value (decode-layout 'nbd-client-flags (nbd-read-exact input 4))))
-        (cache (journal-cache (volume-session-journal session))))
+        (cache (volume-session-cache session)))
     (unless (and (logbitp 0 flags) (zerop (logand flags (lognot 3))))
       (fail 'nbd-protocol-error "Unsupported NBD client flags"))
     (loop

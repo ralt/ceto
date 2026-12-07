@@ -1,0 +1,11 @@
+;;; SPDX-License-Identifier: GPL-3.0-only
+(defpackage #:ceto/test-device (:use #:cl) (:export #:create-cache #:open-cache #:device-path))
+(in-package #:ceto/test-device)
+(defun device-path (directory) (merge-pathnames "cache-device.raw" directory))
+(defun create-cache (directory volume size &key (sector-size 4096) (slot-limit 16))
+  (let* ((path (device-path directory)) (count (min slot-limit (ceiling size ceto::+cache-block-size+))))
+    (with-open-file (stream path :direction :output :if-exists :error :element-type '(unsigned-byte 8))
+      (sb-posix:ftruncate stream (+ ceto::+cache-header-size+ (* count (+ ceto::+cache-map-size+ ceto::+cache-block-size+)))))
+    (ceto:create-cache directory volume size :sector-size sector-size :device path :slot-limit slot-limit)))
+(defun open-cache (directory volume size &key (sector-size 4096) (slot-limit 16))
+  (ceto:open-cache directory volume size :sector-size sector-size :device (device-path directory) :slot-limit slot-limit))

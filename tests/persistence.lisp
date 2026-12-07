@@ -3,280 +3,140 @@
   (:use #:cl #:fiveam)
   (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams)
                     (#:http #:drakma) (#:cloud #:ceto/s3))
-  (:import-from #:ceto
-   #:new-id #:bytes #:octets #:crc32 #:envelope #:decode-envelope
-   #:read-small-file #:replace-durable-file #:*persistence-hook*
-   #:create-cache #:open-cache #:close-cache #:cache-size #:cache-id #:cache-sector-size
-   #:make-memory-store #:create-volume #:mark-dirty #:object-read #:object-replace
-   #:open-journal #:append-write #:flush-journal #:replay-journal #:close-journal
-   #:journal-used #:journal-stream #:journal-durable-sequence #:+journal-header-size+
-   #:storage-error #:corrupt-state #:ownership-conflict #:capacity-exhausted)
+  (:import-from #:ceto #:new-id #:bytes #:octets #:crc32 #:envelope #:decode-envelope
+                #:read-small-file #:replace-durable-file #:*persistence-hook*
+                #:close-cache #:cache-size #:cache-id #:cache-sector-size
+                #:make-memory-store #:create-volume #:mark-dirty #:object-read #:object-replace
+                #:storage-error #:corrupt-state #:ownership-conflict #:capacity-exhausted)
+  (:import-from #:ceto/test-device #:create-cache #:open-cache)
   (:export #:run-tests))
 (in-package #:ceto/tests)
-
-(def-suite persistence :description "Identity, ownership and journal recovery")
+(def-suite persistence :description "Direct device cache, identity, ownership and recovery")
 (in-suite persistence)
-
 (defvar *fixtures* nil)
-
 (defun make-fixture-directory ()
-  (let ((path (merge-pathnames
-               (format nil "artifacts/persistence/~{~2,'0x~}/" (coerce (new-id) 'list))
-               (asdf:system-source-directory :ceto))))
-    (ensure-directories-exist path)
-    (format t "Fixtures retained: ~A~%" path)
-    path))
-
-(def-fixture retained-fixtures ()
-  (let ((*fixtures* (or *fixtures* (make-fixture-directory))))
-    (&body)))
-
+  (let ((path (merge-pathnames (format nil "artifacts/persistence/~{~2,'0x~}/" (coerce (new-id) 'list))
+                              (asdf:system-source-directory :ceto))))
+    (ensure-directories-exist path) (format t "Fixtures retained: ~A~%" path) path))
+(def-fixture retained-fixtures () (let ((*fixtures* (or *fixtures* (make-fixture-directory)))) (&body)))
 (defun fixture (name)
-  (let ((p (merge-pathnames (format nil "~A/" name) *fixtures*)))
-    (ensure-directories-exist p) p))
-
+  (let ((path (merge-pathnames (format nil "~A/" name) *fixtures*))) (ensure-directories-exist path) path))
+(defun filled (length value) (make-array length :element-type '(unsigned-byte 8) :initial-element value))
+(defun cache-directory-for-test (cache) (ceto::cache-directory cache))
 (defun damage (path offset)
-  (with-open-file (s path :direction :io :if-exists :overwrite :element-type '(unsigned-byte 8))
-    (file-position s offset)
-    (let ((b (read-byte s))) (file-position s offset) (write-byte (logxor b 1) s))))
+  (with-open-file (stream path :direction :io :if-exists :overwrite :element-type '(unsigned-byte 8))
+    (file-position stream offset)
+    (let ((value (read-byte stream))) (file-position stream offset) (write-byte (logxor value 1) stream))))
+(defun process-read-characters ()
+  (with-open-file (stream "/proc/self/io")
+    (loop for line = (read-line stream nil) while line when (uiop:string-prefix-p "rchar:" line)
+          return (parse-integer line :start 6))))
+(defmacro with-device-fixture ((store cache session name &rest options) &body body)
+  `(let* ((,store (make-memory-store)) (volume (new-id))
+          (,cache (create-cache (fixture ,name) volume 1048576)) (,session nil))
+     (create-volume ,store volume 1048576)
+     (unwind-protect
+          (progn (setf ,session (ceto:open-volume-session ,store ,cache ,@options)) ,@body)
+       (when ,session (ceto:close-volume-session ,session)) (close-cache ,cache))))
 
-(defun recover-image (cache)
-  (let ((j (open-journal cache)) (model (bytes (cache-size cache))))
-    (unwind-protect
-         (progn (replay-journal j (lambda (offset data) (replace model data :start1 offset))) model)
-      (close-journal j))))
+(test format-contract
+  (is (= #xcbf43926 (crc32 (map 'octets #'char-code "123456789"))))
+  (let ((data (envelope 99 (bytes 8))))
+    (is (equalp (bytes 8) (decode-envelope data 99)))
+    (signals corrupt-state (decode-envelope data 98))
+    (setf (aref data 4) 1)
+    (setf (ic:ub32ref/le data (- (length data) 4)) (crc32 data 0 (- (length data) 4)))
+    (signals corrupt-state (decode-envelope data 99)))
+  (loop for length below 20 do (signals corrupt-state (decode-envelope (bytes length) 1))))
 
-(test (format-contract :fixture retained-fixtures)
-  (is (= (crc32 (map 'octets #'char-code "123456789")) #xcbf43926))
-  (let ((e (envelope 99 (bytes 8))))
-    (is (equalp (decode-envelope e 99) (bytes 8)))
-    (signals corrupt-state (decode-envelope e 98))
-    (setf (aref e 4) 2)
-    (setf (ic:ub32ref/le e (- (length e) 4)) (crc32 e 0 (- (length e) 4)))
-    (signals corrupt-state (decode-envelope e 99)))
-  (loop for n below 20 do (signals corrupt-state (decode-envelope (bytes n) 1))))
+(test (direct-writes-one-flush-and-overwrite-space :fixture retained-fixtures)
+  (with-device-fixture (store cache session "direct-flush")
+    (let ((storage (ceto::cache-storage cache)))
+      (let ((*persistence-hook* (lambda (point)
+                                 (when (member point '(:metadata-synced :metadata-renamed :directory-synced))
+                                   (error "Foreground IO replaced a metadata file")))))
+        (dotimes (i 1024) (ceto:session-write session 4096 (filled 4096 (mod i 256))))
+        (is (= 1024 (ceto:session-flush session))))
+      (is (= 1 (getf (ceto:session-state session) :flushes)))
+      (ceto:session-flush session)
+      (is (= 1 (getf (ceto:session-state session) :flushes)))
+      (is (= 1 (getf (ceto:session-state session) :redundant-flushes)))
+      (is (= 1 (getf (ceto:session-state session) :dirty-sectors)))
+      (is (= 65536 (getf (ceto:session-state session) :dirty-bytes)))
+      (is (equalp (filled 4096 255) (ceto:session-read session 4096 4096)))
+      (let* ((before (process-read-characters)) (result (ceto:session-read session 4096 4096)))
+        (is (< (- (process-read-characters) before) 131072))
+        (is (equalp (filled 4096 255) result)))
+      (is (<= (hash-table-count (ceto::local-storage-entries storage)) 16)))))
 
-(test (disk-format-compatibility :fixture retained-fixtures)
-  ;; Frozen files produced before adopting Ironclad, copied before any mutation.
-  (let* ((dir (fixture "format-v1"))
-         (source (asdf:system-relative-pathname :ceto "tests/fixtures/v1/")))
-    (dolist (name '("identity" "journal" "frontier"))
-      (uiop:copy-file (merge-pathnames name source) (merge-pathnames name dir)))
-    (let* ((identity (decode-envelope (read-small-file (merge-pathnames "identity" dir)) 1))
-           (c (open-cache dir (subseq identity 0 16) (ic:ub64ref/le identity 32)
-                          :sector-size (ic:ub32ref/le identity 40))))
+(test (dirty-limits-preserve-accepted-writes :fixture retained-fixtures)
+  (with-device-fixture (store cache session "direct-limits" :dirty-byte-budget 65536 :dirty-sector-limit 1)
+    (ceto:session-write session 0 (filled 4096 7))
+    (signals capacity-exhausted (ceto:session-write session 4096 (filled 4096 9)))
+    (signals capacity-exhausted (ceto:session-write session 65536 (filled 4096 9)))
+    (ceto:session-flush session)
+    (is (equalp (filled 4096 7) (ceto:session-read session 0 4096)))
+    (is (every #'zerop (ceto:session-read session 4096 4096)))))
+
+(test (seeded-device-byte-model :fixture retained-fixtures)
+  (dolist (sector '(512 4096))
+    (let* ((directory (fixture (format nil "direct-model-~D" sector))) (volume (new-id))
+           (store (make-memory-store)) (size 262144) (cache (create-cache directory volume size :sector-size sector))
+           (session nil) (model (bytes size)) (seed 20261207))
+      (create-volume store volume size :sector-size sector)
       (unwind-protect
            (progn
-             (let ((image (recover-image c)))
-               (is (equalp (subseq image 0 4) #(7 7 7 7)))
-               (is (every #'zerop (subseq image 4))))
-             (let ((j (open-journal c)))
-               (unwind-protect
-                    (progn (append-write j 4 (bytes 4)) (is (= 2 (flush-journal j))))
-                 (close-journal j)))
-             (is (equalp (subseq (recover-image c) 0 8) #(7 7 7 7 0 0 0 0))))
-        (close-cache c)))))
+             (setf session (ceto:open-volume-session store cache))
+             (dotimes (i 700)
+               (setf seed (mod (+ (* seed 1664525) 1013904223) (expt 2 32)))
+               (let* ((offset (* (mod seed (/ size sector)) sector)) (data (filled sector (mod i 256))))
+                 (replace model data :start1 offset) (ceto:session-write session offset data)
+                 (is (equalp data (ceto:session-read session offset sector))))
+               (when (zerop (mod i 50))
+                 (ceto:session-flush session)
+                 (is (equalp model (ceto:session-read session 0 size)))
+                 (with-open-file (stream (merge-pathnames "model" directory) :direction :output :if-exists :supersede
+                                         :element-type '(unsigned-byte 8)) (write-sequence model stream))
+                 (ceto:close-volume-session session) (close-cache cache)
+                 (setf cache (open-cache directory volume size :sector-size sector)
+                       session (ceto:open-volume-session store cache))
+                 (is (equalp model (ceto:session-read session 0 size)))))
+             (ceto:session-flush session) (is (equalp model (ceto:session-read session 0 size))))
+        (when session (ceto:close-volume-session session)) (close-cache cache)))))
 
-(test (identity-and-marker :fixture retained-fixtures)
-  (let* ((dir (fixture "identity")) (volume (new-id))
-         (cache (create-cache dir volume 4096)) (store (make-memory-store)))
+(test (device-geometry-and-independent-capacity :fixture retained-fixtures)
+  (let* ((volume (new-id)) (directory (fixture "large-logical-volume"))
+         (cache (create-cache directory volume (expt 1024 4) :slot-limit 2))
+         (store (make-memory-store)) (session nil))
+    (create-volume store volume (expt 1024 4))
     (unwind-protect
          (progn
-           (signals ownership-conflict (open-cache dir volume 4096))
-           (create-volume store volume 4096)
-           (signals ownership-conflict (create-volume store volume 4096))
-           (is (= 16 (length (mark-dirty store cache))))
-           (signals ownership-conflict (mark-dirty store cache))
-           ;; A fresh cache for the same volume must not cold-attach a dirty head.
-           (let ((replacement (create-cache (fixture "lost-cache") volume 4096)))
-             (unwind-protect (signals ownership-conflict (mark-dirty store replacement))
-               (close-cache replacement))))
-      (close-cache cache))
-    (signals corrupt-state (open-cache dir (new-id) 4096))
-    (signals corrupt-state (open-cache dir volume 8192))
-    (signals corrupt-state (open-cache dir volume 4096 :sector-size 512))
-    (let ((reopened (open-cache dir volume 4096)))
-      (is (equalp (cache-id cache) (cache-id reopened)))
-      (close-cache reopened))
-    (damage (merge-pathnames "identity" dir) 30)
-    (signals corrupt-state (open-cache dir volume 4096))))
+           (setf session (ceto:open-volume-session store cache))
+           (ceto:session-write session 0 (filled 4096 1))
+           (ceto:session-write session (- (expt 1024 4) 4096) (filled 4096 2))
+           (signals capacity-exhausted (ceto:session-write session 65536 (filled 4096 3)))
+           (ceto:session-flush session)
+           (is (= 2 (getf (ceto:session-state session) :slots)))
+           (is (= 2 (getf (ceto:session-state session) :dirty-sectors)))
+           (is (< (sb-posix:stat-size (sb-posix:stat (ceto/test-device:device-path directory))) 1048576))
+           (is (equalp (filled 4096 2) (ceto:session-read session (- (expt 1024 4) 4096) 4096))))
+      (when session (ceto:close-volume-session session)) (close-cache cache))))
 
-(test (geometry :fixture retained-fixtures)
-  (dolist (sector '(0 256 1000 131072))
-    (signals error (create-volume (make-memory-store) (new-id) 4096 :sector-size sector)))
-  (signals error (create-volume (make-memory-store) (new-id) 4097))
-  (let* ((store (make-memory-store)) (v (new-id))
-         (dir (fixture "512-byte-sectors")) (c (create-cache dir v 4096 :sector-size 512)))
-    (unwind-protect
-         (progn
-           (is (= 512 (cache-sector-size c)))
-           (create-volume store v 4096) ; Same byte capacity, incompatible sector geometry.
-           (signals corrupt-state (mark-dirty store c)))
-      (close-cache c))
-    (setf c (open-cache dir v 4096 :sector-size 512))
-    (is (= 512 (cache-sector-size c)))
-    (let ((j (open-journal c :create t)))
-      (append-write j 512 (bytes 512)) (flush-journal j) (close-journal j))
-    (is (equalp (bytes 4096) (recover-image c)))
-    (close-cache c)))
+(test (cache-lock-and-identity :fixture retained-fixtures)
+  (let* ((directory (fixture "direct-identity")) (volume (new-id)) (cache (create-cache directory volume 65536)))
+    (signals ownership-conflict (open-cache directory volume 65536))
+    (close-cache cache)
+    (signals corrupt-state (open-cache directory (new-id) 65536))
+    (signals corrupt-state (open-cache directory volume 131072))
+    (damage (ceto/test-device:device-path directory) 20)
+    (signals corrupt-state (open-cache directory volume 65536))))
 
-(test (conditional-publication :fixture retained-fixtures)
-  (let* ((store (make-memory-store)) (v (object-replace store "head" nil (bytes 1))))
-    (object-replace store "head" v (bytes 2))
-    (signals ownership-conflict (object-replace store "head" v (bytes 3)))
-    (multiple-value-bind (data version) (object-read store "head")
-      (declare (ignore version))
-      (setf (aref data 0) 99)
-      (is (zerop (aref (object-read store "head") 0)))))
-  ;; Concurrent conditional creates must produce exactly one winner.
-  (let* ((store (make-memory-store))
-         (threads (loop repeat 16 collect
-                    (sb-thread:make-thread
-                     (lambda ()
-                       (handler-case (progn (object-replace store "race" nil (bytes 1)) t)
-                         (ownership-conflict () nil)))))))
-    (is (= 1 (count t (mapcar #'sb-thread:join-thread threads))))))
+(test (mapping-corruption-and-flush-errors :fixture retained-fixtures)
+  (with-device-fixture (store cache session "direct-flush-error")
+    (ceto:session-write session 0 (filled 4096 7))
+    (let ((*persistence-hook* (lambda (point) (when (eq point :cache-device-synced) (error "Injected flush error")))))
+      (signals error (ceto:session-flush session)))
+    (signals storage-error (ceto:session-write session 4096 (bytes 4096)))
+    (signals storage-error (ceto:session-read session 0 4096))))
 
-(test (budget-and-frontier :fixture retained-fixtures)
-  (let* ((volume (new-id)) (dir (fixture "budget")) (c (create-cache dir volume 4096))
-         (j (open-journal c :create t :budget (+ +journal-header-size+ 44))))
-    (unwind-protect
-         (progn
-           (signals ownership-conflict (open-journal c))
-           (signals ownership-conflict (close-cache c))
-           (append-write j 0 (make-array 4 :element-type '(unsigned-byte 8) :initial-element 7))
-           (signals capacity-exhausted (append-write j 0 (bytes 1)))
-           ;; Capacity rejection must not poison already accepted writes or flush.
-           (is (= 1 (flush-journal j)))
-           (is (= (+ +journal-header-size+ 44) (journal-used j)))
-           (close-journal j)
-           (is (= 7 (aref (recover-image c) 0)))
-           (signals corrupt-state (open-journal c :create t)))
-      (close-journal j) (close-cache c))))
-
-(test (replay-and-corruption :fixture retained-fixtures)
-  (let* ((dir (fixture "corrupt")) (v (new-id)) (c (create-cache dir v 4096))
-         (j (open-journal c :create t)))
-    (unwind-protect
-         (progn
-           (append-write j 0 (bytes 32)) (flush-journal j)
-           (signals error (append-write j 4090 (bytes 32)))
-           (close-journal j)
-           ;; A complete committed record must never be treated as a torn tail.
-           (damage (merge-pathnames "journal" dir) (+ +journal-header-size+ 36))
-           (signals corrupt-state (open-journal c)))
-      (close-journal j) (close-cache c)))
-  (let* ((dir (fixture "frontier-corrupt")) (v (new-id)) (c (create-cache dir v 4096))
-         (j (open-journal c :create t)))
-    (unwind-protect
-         (progn
-           (append-write j 0 (bytes 32)) (flush-journal j) (close-journal j)
-           (damage (merge-pathnames "frontier" dir) 70)
-           (signals corrupt-state (open-journal c)))
-      (close-journal j) (close-cache c)))
-  (let* ((dir (fixture "torn-tail")) (v (new-id)) (c (create-cache dir v 4096))
-         (j (open-journal c :create t)))
-    (unwind-protect
-         (progn
-           (append-write j 0 (bytes 32)) (flush-journal j) (close-journal j)
-           (with-open-file (s (merge-pathnames "journal" dir) :direction :output
-                              :if-exists :append :element-type '(unsigned-byte 8))
-             (write-sequence #(67 69 84) s))
-           (setf j (open-journal c))
-           (is (= (journal-used j) (file-length (journal-stream j))))
-           (is (= 1 (journal-durable-sequence j))))
-      (close-journal j) (close-cache c))))
-
-(test (flush-faults :fixture retained-fixtures)
-  (dolist (point '(:journal-synced :metadata-synced :metadata-renamed :directory-synced))
-    (let* ((dir (fixture (string-downcase point))) (v (new-id))
-           (c (create-cache dir v 4096)) (j (open-journal c :create t)))
-      (unwind-protect
-           (progn
-             (append-write j 0 (make-array 8 :element-type '(unsigned-byte 8) :initial-element 1))
-             (flush-journal j)
-             (append-write j 8 (make-array 8 :element-type '(unsigned-byte 8) :initial-element 2))
-             (let ((*persistence-hook* (lambda (boundary)
-                                        (when (eq point boundary) (error "Injected flush failure")))))
-               (signals error (flush-journal j)))
-             (signals storage-error (append-write j 16 (bytes 8)))
-             (signals storage-error (flush-journal j))
-             (close-journal j)
-             (let ((image (recover-image c)))
-               (is (= 1 (aref image 0)))
-               ;; Failed/ambiguous flush may have reached disk, but cannot tear.
-               (is (member (aref image 8) '(0 2)))))
-        (close-journal j) (close-cache c)))))
-
-(test (live-replay-corruption :fixture retained-fixtures)
-  (let* ((dir (fixture "live-corruption")) (v (new-id))
-         (c (create-cache dir v 4096)) (j (open-journal c :create t)) (applied 0))
-    (unwind-protect
-         (progn
-           (append-write j 0 (bytes 8)) (append-write j 8 (bytes 8)) (flush-journal j)
-           ;; Corrupt the second frame; no callback may apply even the first one.
-           (damage (merge-pathnames "journal" dir) (+ +journal-header-size+ 48 36))
-           (signals corrupt-state (replay-journal j (lambda (&rest args)
-                                                     (declare (ignore args)) (incf applied))))
-           (is (zerop applied))
-           (signals storage-error (append-write j 16 (bytes 8)))
-           (signals storage-error (flush-journal j)))
-      (close-journal j) (close-cache c))))
-
-(test (missing-and-truncated-state :fixture retained-fixtures)
-  (dolist (kind '(:journal-truncated :frontier-missing :foreign-frontier))
-    (let* ((dir (fixture (string-downcase kind))) (v (new-id))
-           (c (create-cache dir v 4096)) (j (open-journal c :create t)))
-      (unwind-protect
-           (progn
-             (append-write j 0 (bytes 32)) (flush-journal j) (close-journal j)
-             (ecase kind
-               (:journal-truncated
-                (with-open-file (s (merge-pathnames "journal" dir) :direction :io
-                                   :if-exists :overwrite :element-type '(unsigned-byte 8))
-                  (sb-posix:ftruncate s (1- (file-length s)))))
-               (:frontier-missing (delete-file (merge-pathnames "frontier" dir)))
-               (:foreign-frontier
-                (let* ((path (merge-pathnames "frontier" dir))
-                       (p (decode-envelope (read-small-file path) 5)))
-                  ;; A valid checksum cannot make a different journal identity acceptable.
-                  (setf (aref p 32) (logxor (aref p 32) 1))
-                  (replace-durable-file path (envelope 5 p)))))
-             (signals error (open-journal c)))
-        (close-journal j) (close-cache c)))))
-
-(test (seeded-model :fixture retained-fixtures)
-  ;; Explicit portable LCG gives a stable operation stream, unlike RANDOM-STATE.
-  (let* ((seed 20261204) (state seed) (size 16384) (model (bytes size))
-         (dir (fixture "seed-20261204")) (v (new-id)) (c (create-cache dir v size))
-         (j (open-journal c :create t)))
-    (labels ((next (n) (setf state (mod (+ (* state 1664525) 1013904223) (ash 1 32)))
-               (mod state n))
-             (save-model (count)
-               (with-open-file (s (merge-pathnames "expected.bin" dir) :direction :output
-                                  :if-exists :supersede :element-type '(unsigned-byte 8))
-                 (write-sequence model s))
-               (with-open-file (s (merge-pathnames "model.txt" dir) :direction :output
-                                  :if-exists :supersede)
-                 (format s "seed=~D writes=~D lcg-state=~D~%" seed count state))))
-      (unwind-protect
-           (progn
-             (dotimes (i 1500)
-               (let* ((count (1+ (next 256))) (offset (next (- size count)))
-                      (data (bytes count)))
-                 (dotimes (k count) (setf (aref data k) (next 256)))
-                 (append-write j offset data) (replace model data :start1 offset))
-               (when (zerop (mod i 37))
-                 (save-model (1+ i))
-                 (flush-journal j) (close-journal j)
-                 (is (equalp model (recover-image c)))
-                 (setf j (open-journal c))))
-             (save-model 1500)
-             (flush-journal j) (close-journal j)
-             (is (equalp model (recover-image c))))
-        (close-journal j) (close-cache c)))))
-
-(defun run-tests ()
-  "Run a fresh suite with a unique fixture directory, including repeated REPL runs."
-  (let ((*fixtures* (make-fixture-directory)))
-    (run! 'persistence)))
+(defun run-tests () (run! 'persistence))

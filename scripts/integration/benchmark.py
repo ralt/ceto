@@ -49,7 +49,7 @@ def wait_for(function, timeout=120):
 
 
 class Service:
-    def __init__(self, directory, namespace, catalog_bytes, *, cache_directory=None):
+    def __init__(self, directory, namespace, catalog_bytes, devices, *, cache_directory=None):
         self.log = (directory / 'service.log').open('w')
         cache = cache_directory or directory / 'cache'
         if cache_directory is None:
@@ -57,14 +57,15 @@ class Service:
         else:
             assert cache.is_dir(), 'Resumption needs the original private cache directory'
             for index in range(3):
-                for name in ('identity', 'journal', 'frontier', 'chunks'):
+                for name in ('identity', 'owner', 'chunks'):
                     assert (cache / f'osd-{index}' / name).is_file(), 'Refuse to recreate missing resumed volume state'
         assert not Path('/run/ceto-service.pid').exists(), 'Another fixture service is still active'
         self.proc = subprocess.Popen(
             ['sbcl', '--dynamic-space-size', '3072', '--noinform', '--no-sysinit', '--no-userinit', '--disable-debugger',
              '--script', str(SOURCE / 'scripts/integration/ceto-service.lisp')], cwd=SOURCE,
             env={**os.environ, 'CETO_LAB_STATE': str(cache) + '/', 'CETO_LAB_NAMESPACE': namespace,
-                 'XDG_CACHE_HOME': '/var/cache/ceto-lisp', 'CETO_LAB_SWANK': '1', 'CETO_LAB_METADATA_BYTES': str(catalog_bytes)},
+                 'XDG_CACHE_HOME': '/var/cache/ceto-lisp', 'CETO_LAB_SWANK': '1', 'CETO_LAB_METADATA_BYTES': str(catalog_bytes),
+                 'CETO_LAB_CACHE_DEVICES': ','.join(devices)},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True, bufsize=1)
         Path('/run/ceto-service.pid').write_text(str(self.proc.pid))
         (directory / 'service.pid').write_text(str(self.proc.pid))
@@ -92,12 +93,10 @@ class Service:
         return json.loads(text[6:])
 
     def drain(self):
-        target = self.state()
-        sequences = [row['session']['durable-sequence'] for row in target['osds']]
         def ready():
             state = self.state()
-            assert all(row['uploader']['running'] or row['session']['reclaimed-sequence'] >= seq for row, seq in zip(state['osds'], sequences)), state
-            return state if all(row['session']['reclaimed-sequence'] >= seq for row, seq in zip(state['osds'], sequences)) else None
+            assert all(row['uploader']['running'] or row['session']['dirty-sectors'] == 0 for row in state['osds']), state
+            return state if all(row['session']['dirty-sectors'] == 0 and row['uploader']['active'] == 0 for row in state['osds']) else None
         return wait_for(ready, timeout=600)
 
     def stop(self):
@@ -136,7 +135,7 @@ class Lab:
         self.mode = None
         self.state_directory = None
         self.report = {'run-id': run_id, 'attempt': self.attempt, 'passed': False, 'cases': [],
-                       'duration-seconds': duration, 'scales': scales, 'images': self.images,
+                       'storage-format': 2, 'duration-seconds': duration, 'scales': scales, 'images': self.images,
                        'catalog-cache-byte-budget-per-osd': catalog_bytes, 'cache-bytes-per-osd': 64 * 1024 * 1024, 'pg-memory-limit': 128 * 1024 * 1024,
                        'resources': {'vcpus': 4, 'memory-mib': 8192, 'accelerator': 'kvm'},
                        'kernel': os.uname().release, 'machine-id': Path('/etc/machine-id').read_text().strip(),
@@ -177,7 +176,7 @@ class Lab:
             if self.service and time.monotonic() - sampled[0] > 10:
                 state = self.service.state()
                 (self.root / 'latest-ceto-state.json').write_text(json.dumps(state, indent=2) + '\n')
-                print('CETO ' + json.dumps([row['session']['journal-used'] for row in state['osds']]), flush=True)
+                print('CETO ' + json.dumps([row['session']['dirty-bytes'] for row in state['osds']]), flush=True)
                 sampled[0] = time.monotonic()
             result = subprocess.run(['docker', 'exec', self.ceph, 'python3', '/lab/scripts/ceph-health.py'], timeout=12)
             return result.returncode == 0
@@ -225,7 +224,22 @@ class Lab:
             # Reuse the Azure SDK already approved and pinned in the lab tools.
             script = "from azure.storage.blob import BlobServiceClient; import sys; BlobServiceClient(account_url='http://127.0.0.1:11000/ceto',credential=" + repr(KEY) + ",api_version='2023-11-03').create_container(sys.argv[1])"
             self.docker('run', '--rm', '--network', 'host', '--entrypoint', 'python', self.images['tools'], '-c', script, namespace)
-            self.service = Service(self.root, namespace, self.catalog_bytes)
+            # Exercise the actual block-device cache backend, not a file-only
+            # shortcut: these loop devices belong to this guarded guest fixture.
+            cache_devices = []
+            run(['modprobe', 'loop'])
+            for i in range(3):
+                path = self.root / f'cache-{i}.raw'
+                with path.open('wb') as stream:
+                    stream.truncate(128 * 1024**2)
+                device = run(['losetup', '--sector-size', '4096', '--find', '--show', str(path)])
+                assert re.fullmatch('/dev/loop[0-9]+', device), device
+                assert Path('/sys/block/' + Path(device).name + '/loop/backing_file').read_text().strip() == str(path)
+                self.loops.append(device)
+                cache_devices.append(device)
+            self.report['cache-devices'] = cache_devices
+            self.report['cache-device-bytes-per-osd'] = 128 * 1024**2
+            self.service = Service(self.root, namespace, self.catalog_bytes, cache_devices)
             self.devices = ['/dev/nbd' + str(i) for i in range(3)]
             run(['modprobe', 'nbd', 'nbds_max=3', 'max_part=0'])
             for i, device in enumerate(self.devices):
@@ -260,7 +274,7 @@ class Lab:
     def sql(self, sql):
         return self.docker('exec', self.pg, 'psql', '-X', '-U', 'postgres', '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql)
 
-    def pg_start(self, mount, label, shared_buffers_mb=16):
+    def pg_start(self, mount, label, shared_buffers_mb=4):
         if self.pg:
             self.docker('start', self.pg)
         else:

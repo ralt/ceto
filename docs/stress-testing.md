@@ -88,13 +88,13 @@ Some cases now run against the standalone persistence library. Repeat them
 through the NBD and Ceph layers as those implementations become available.
 
 - Kill the NBD process after local persistence but before its reply.
-- Tear an append or corrupt a committed record; reject unsafe recovery.
+- Interrupt mapping updates or corrupt required metadata; reject unsafe recovery.
 - Restart with a surviving dirty cache; retain every successfully flushed write.
 - Delete a dirty cache while uploads are paused; refuse stale attachment and
   exercise Ceph's failed-disk replacement/recovery workflow.
 - Drain cleanly, lose the clean cache, and attach from remote state safely.
-- Interrupt upload, root publication and journal reclamation at every boundary.
-- Fill the journal under a remote outage; exercise bounded backpressure.
+- Interrupt upload, catalog publication and local clean-state changes at every boundary.
+- Fill dirty cache slots under a remote outage; exercise bounded backpressure.
 - Attempt concurrent owners; verify fencing prevents stale acknowledgements.
 - Run RBD stress with scrub/backfill traffic and observe cache admission.
 
@@ -133,6 +133,6 @@ report transactions/second, commit/transaction p50/p95/p99 latency, errors, cach
 hits, cold reads, dirty lag, time blocked in admission, CPU, and remote bytes and
 requests. Include steady runs long enough to expose the sustained upload limit,
 plus bursts and recovery after bursts. Avoid reporting a short run that merely
-fills the dirty journal as sustainable throughput. Retain SQL/workload seeds,
+fills the dirty cache as sustainable throughput. Retain SQL/workload seeds,
 configuration, byte/request counters and latency distributions so the comparison
 can be reproduced locally. Correctness/recovery gates must pass before timing.
