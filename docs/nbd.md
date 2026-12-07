@@ -7,6 +7,8 @@ socket. Requests use the local block-device cache and bounded offset-chunk
 uploader. The [private VM lab](integration.md) exercises kernel NBD, Ceph RBD and
 PostgreSQL; the userspace harness below checks protocol and storage behaviour.
 
+See [the ublk comparison](ublk.md) for the alternative frontend evaluation.
+
 ## Protocol and limits
 
 Fixed-newstyle negotiation supports LIST, INFO, GO and ABORT. Clients must use GO

@@ -33,6 +33,6 @@ behind it, and [validation](validation.md) for actual results and limits.
 - [Local persistence and recovery](persistence.md)
 - [Offset chunks, publication and reclamation](chunks.md)
 - [Clean SSD caching](clean-cache.md) and [bounded metadata caching](catalog-cache.md)
-- [NBD protocol and request admission](nbd.md)
+- [NBD protocol and request admission](nbd.md), plus [the ublk evaluation](ublk.md)
 - [S3](s3.md), [Azure and GCS](cloud-adapters.md)
 - [Stress tests](stress-testing.md) and [the container baseline](lab.md)
