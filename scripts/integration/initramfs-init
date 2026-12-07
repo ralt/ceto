@@ -1,0 +1,18 @@
+#!/bin/busybox sh
+/bin/busybox --install -s /bin
+mkdir -p /proc /sys /dev /newroot
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+modprobe virtio_blk
+modprobe crc32c_generic
+modprobe ext4
+for attempt in $(seq 1 50); do
+  test -b /dev/vda && break
+  sleep 0.1
+done
+mount -t ext4 -o rw /dev/vda /newroot || exec sh
+mount --move /proc /newroot/proc
+mount --move /sys /newroot/sys
+mount --move /dev /newroot/dev
+exec switch_root /newroot /sbin/init

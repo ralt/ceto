@@ -62,6 +62,26 @@ done
 if [[ $ready != true ]]; then echo 'Monitor did not become ready' >&2; exit 1; fi
 ceph_cmd mon enable-msgr2
 
+if [[ ${CETO_LAB_MANAGER:-0} == 1 ]]; then
+  mkdir -p "$state/mgr"
+  ceph-mgr -c "$config" --no-mon-config -i mgr0 --mgr-data "$state/mgr" \
+    --foreground --setuser root --setgroup root &
+  children+=("$!")
+fi
+
+# Real device tests are confined to the marked QEMU guest. The default lab keeps
+# its sparse-file backing and never loads host modules or maps host devices.
+devices=()
+if [[ -n ${CETO_OSD_DEVICES:-} ]]; then
+  [[ $(cat /etc/ceto-e2e-guest) == CETO-QEMU-LAB-v1 ]]
+  [[ $(cat /sys/class/dmi/id/product_name) == 'Ceto integration VM' ]]
+  grep -Eq '(^| )ceto.e2e=[a-f0-9]{32}( |$)' /proc/cmdline
+  IFS=, read -ra devices <<< "$CETO_OSD_DEVICES"
+  [[ ${#devices[@]} == 3 ]]
+  for device in "${devices[@]}"; do [[ -b $device ]]; done
+  [[ ${devices[0]} != "${devices[1]}" && ${devices[0]} != "${devices[2]}" && ${devices[1]} != "${devices[2]}" ]]
+fi
+
 for id in 0 1 2; do
   directory=$state/osd-$id
   mkdir -p "$directory"
@@ -71,12 +91,17 @@ for id in 0 1 2; do
     fi
     osd_uuid=$(cat "$directory/ceto-osd-uuid")
     ceph_cmd osd new "$osd_uuid" "$id"
-    if [[ ! -e "$directory/data" ]]; then truncate -s "${OSD_SIZE:-8G}" "$directory/data"; fi
-    ln -sfn data "$directory/block"
+    if ((${#devices[@]})); then
+      ln -s "${devices[$id]}" "$directory/block"
+    else
+      if [[ ! -e "$directory/data" ]]; then truncate -s "${OSD_SIZE:-8G}" "$directory/data"; fi
+      ln -sfn data "$directory/block"
+    fi
     ceph-osd -c "$config" --no-mon-config -i "$id" --osd-data "$directory" \
       --osd-uuid "$osd_uuid" --mkfs --setuser root --setgroup root
     touch "$directory/ready"
   fi
+  if ((${#devices[@]})); then [[ $(readlink "$directory/block") == "${devices[$id]}" ]]; fi
   ceph_cmd osd crush add "osd.$id" 0.008 root=default "host=lab-host-$id"
   ceph-osd -c "$config" --no-mon-config -i "$id" --osd-data "$directory" \
     --foreground --setuser root --setgroup root &
@@ -92,6 +117,10 @@ ceph_cmd osd pool set rbd pg_autoscale_mode off
 ceph_cmd osd pool application enable rbd rbd
 rbd -c "$config" pool init rbd
 touch "$state/lab-ready"
-echo 'BlueStore/RBD baseline ready. This does not yet use ceto or object storage.'
+if ((${#devices[@]})); then
+  echo "BlueStore/RBD ready on explicit guest devices: ${devices[*]}"
+else
+  echo 'BlueStore/RBD baseline ready on sparse files.'
+fi
 wait -n "${children[@]}"
 exit 1

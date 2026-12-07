@@ -66,8 +66,12 @@ actual evidence.
   offset-based objects with bounded concurrency and disk-prepared jobs. The
   journal-segment uploader was removed. See docs/chunks.md for the protocol and
   current limits. An optional clean SSD cache uses aging LFU with probation and
-  separate disk/metadata limits; see docs/clean-cache.md. Clean detach, kernel
-  NBD/Ceph integration and distributed fencing remain unfinished.
+  separate disk/metadata limits; see docs/clean-cache.md. A bounded, discardable
+  RAM catalog cache verifies selected metadata on disk; see docs/catalog-cache.md.
+  The private KVM lab compares direct and Ceto-backed Ceph OSDs with PostgreSQL
+  on real RBD; see docs/integration.md and docs/postgresql-findings.md. Keep all
+  module loading, device formatting and mounts inside its guarded guest. Clean
+  detach and distributed fencing remain unfinished.
   Recovery requires a unique Linux machine ID and the original private cache path;
   never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.
 - `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;

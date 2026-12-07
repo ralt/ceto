@@ -1,3 +1,5 @@
+---
+---
 # Validation evidence
 
 Local runs on 2026-12-04, with runtime, S3 and administration updates on 2026-12-07.
@@ -264,7 +266,7 @@ Faults verify lost replies after commit and why default retries are unsuitable
 for ambiguous conditional publication. This does not exercise a live cloud.
 Final receipt:
 `artifacts/evaluation/zs3-20261204/runs/5d0dbb7a53724b36883804746e010d43/report.json`.
-The [harness](../evaluations/zs3/README.md) describes reproduction and exact-fixture
+The [harness](https://github.com/ralt/ceto/tree/main/evaluations/zs3) describes reproduction and exact-fixture
 cleanup. Earlier failed fixtures are retained.
 
 ## S3 adapter
@@ -371,9 +373,9 @@ Receipts:
 
 These are local emulator/process-crash results. They do not prove power-loss or
 machine-loss tolerance, live-cloud behaviour, hard RSS limits or performance.
-Clean detach, a remotely published allocation map, clean LFU payload caching,
-large-volume catalog efficiency, kernel/Ceph integration and PostgreSQL benchmarks
-remain unfinished. See [the chunk design and tradeoffs](chunks.md) and
+Clean detach, a remotely published allocation map, large-volume catalog
+efficiency and distributed fencing remain unfinished. Clean caching and the
+kernel/Ceph/PostgreSQL lab are described below. See [the chunk design and tradeoffs](chunks.md) and
 [database benchmark requirements](stress-testing.md#database-performance-comparison-to-add).
 
 ## Clean SSD cache
@@ -431,6 +433,63 @@ Receipts:
 These establish local correctness and bounded preparation IO, not hard RSS limits,
 cloud performance or machine-loss safety. FLUSH/work selection still scan bounded
 metadata; disk-catalog lookup and replacement still have linear costs.
+
+## Bounded RAM catalog cache
+
+The discardable catalog cache passed **1,962 Lisp checks**, including **31 new
+checks**, on 2026-12-07. They cover independent entry/byte limits, eviction,
+caller mutation isolation, insertion shifting cached positions, replacement
+coherence, uncached absence, damaged/missing disk metadata and failure after
+catalog rename. A warm cache cannot replace the disk's authority.
+
+The cache-enabled code also passed **83 S3**, **80 Azure**, **88 GCS**, all **12
+publication SIGKILL cases** and **15 NBD cases**. Retained metadata has capped
+cardinality and byte-vector storage; these are not hard process RSS measurements.
+
+Receipts:
+
+- Lisp: `artifacts/persistence/30BBB5D70C6237EE1890E293206EC6AF/tests.log`.
+- S3: `artifacts/s3/3f2d1311593740f88a25b9aa826794f3/report.json`.
+- Azure/GCS: `artifacts/cloud/89951af277504d54b7198bc8c56dff77/`.
+- NBD: `artifacts/nbd/27c34c1dfc46470f8c981d319febfd39/report.json`.
+
+## Kernel NBD, Ceph RBD and PostgreSQL
+
+The private KVM lab completed a matched direct/Ceto comparison on 2026-12-07.
+Both clusters used three real BlueStore OSDs, replicated RBD (`size=3`,
+`min_size=2`), ext4 and PostgreSQL 16 with fsync, synchronous commit, full-page
+writes and data checksums enabled. The baseline used sparse loop disks; Ceto
+used real kernel NBD disks and a local Azurite object store.
+
+All **four cases passed**: approximately 22.5 MiB and 157.0 MiB databases in each
+mode, with ten-second cold/warm TPC-B-style SQL phases, balance/history checks
+and database restart verification. Ceto used a 64 MiB SSD cache and separately
+bounded 1 MiB/1,024-entry RAM metadata cache per OSD. Its 64 MiB timed journal
+budget remained separate from those caches.
+
+| Backing | Database | Cold TPS | Warm TPS |
+| --- | ---: | ---: | ---: |
+| Direct Ceph | 22.5 MiB | 339.23 | 296.59 |
+| Direct Ceph | 157.0 MiB | 315.44 | 346.85 |
+| Ceto | 22.5 MiB | 9.30 | 24.93 |
+| Ceto | 157.0 MiB | 4.48 | 12.79 |
+
+Receipt: `artifacts/integration/0d99cd8d8cfb4f6e85bdd0651060bb49/reports/report.json`.
+The original VM, private caches, exact source snapshot, image/package versions,
+per-transaction logs and provider/cache counters are retained. The VM and test
+emulators were stopped after collection; data was preserved.
+
+An earlier pre-metadata-cache attempt completed the small database but timed out
+while initializing the larger one. Its report remains failed and is preserved
+under `artifacts/integration/474860b494ed4e6d8a08e7569c50be35/`. See the
+[testing findings](postgresql-findings.md) for all measurements, harness fixes,
+live profiling and remaining upload amplification.
+
+These short runs validate the full local integration path and expose prototype
+costs. They do not prove sustained throughput, cloud performance, machine-loss
+recovery or a working set larger than cache. Timed SSD-cache evictions were zero;
+total database size alone does not establish cache pressure. See the
+[reproduction guide](integration.md) and [broader benchmark requirements](stress-testing.md#database-performance-comparison).
 
 ## Live administration and operational statistics
 

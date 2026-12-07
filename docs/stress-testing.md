@@ -1,3 +1,5 @@
+---
+---
 # Stress testing
 
 These tests currently exercise real RBD and BlueStore on sparse files. They are
@@ -96,7 +98,9 @@ through the NBD and Ceph layers as those implementations become available.
 - Attempt concurrent owners; verify fencing prevents stale acknowledgements.
 - Run RBD stress with scrub/backfill traffic and observe cache admission.
 
-## Database performance comparison to add
+<a id="database-performance-comparison-to-add"></a>
+
+## Database performance comparison
 
 Use PostgreSQL or MariaDB with an application transaction workload: reads with
 hot records, index lookups, inserts and updates, and normal durable commits.
@@ -104,7 +108,10 @@ Prefer an application replay or documented application fixture with a realistic
 query mix and access skew. Generic database benchmark presets can supplement
 that fixture, but are not evidence that an application's access pattern matches.
 Uniform random disk reads remain a useful stress bound, not our headline
-application benchmark. No performance comparison has been run yet.
+application benchmark. The [private VM lab](integration.md) now runs a matched
+Ceph/RBD/PostgreSQL comparison with a skewed SQL workload. Its
+[initial findings](postgresql-findings.md) are short integration measurements; the
+broader study below still needs longer runs and measured cache pressure.
 
 Compare identical database versions, schemas, datasets, transaction sequences,
 durability settings, filesystem, CPU and memory on native disk and on Ceto.

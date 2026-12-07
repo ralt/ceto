@@ -1,0 +1,10 @@
+[Unit]
+Description=Ceto isolated integration guest setup
+After=systemd-udev-settle.service
+Before=ssh.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ceto-guest-init
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
