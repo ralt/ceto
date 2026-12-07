@@ -12,6 +12,21 @@
     (fail 'corrupt-state "Binary field exceeds its allocation or input bound"))
   count)
 
+(defun read-bounded-octets (stream count maximum)
+  "lisp-binary CUSTOM field: validate before one bulk read, returning byte count."
+  (let* ((size (checked-field-length count maximum))
+         (data (make-array size :element-type '(unsigned-byte 8))))
+    (unless (= size (read-sequence data stream)) (fail 'corrupt-state "Short binary payload"))
+    (values data size)))
+
+(defun write-bounded-octets (data stream count maximum)
+  "Keep fixed fields declarative; avoid per-byte integer codecs for payloads."
+  (checked-field-length count maximum)
+  (unless (and (typep data '(simple-array (unsigned-byte 8) (*))) (= (length data) count))
+    (fail 'corrupt-state "Binary payload length disagrees with its header"))
+  (write-sequence data stream)
+  count)
+
 (bin:defbinary envelope-header (:byte-order :little-endian)
   (signature #x4f544543 :type (bin:magic :actual-type (unsigned-byte 32) :value #x4f544543))
   (version 1 :type (bin:magic :actual-type (unsigned-byte 32) :value 1))
@@ -46,7 +61,10 @@
   (sequence 0 :type (unsigned-byte 64))
   (offset 0 :type (unsigned-byte 64))
   (length 0 :type (unsigned-byte 32))
-  (data (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) ((checked-field-length length 1048576)))))
+  (data (make-array 0 :element-type '(unsigned-byte 8))
+        :type (bin:custom :reader (lambda (stream) (read-bounded-octets stream length 1048576))
+                          :writer (lambda (data stream) (write-bounded-octets data stream length 1048576))
+                          :lisp-type (simple-array (unsigned-byte 8) (*)))))
 
 (bin:defbinary frontier-layout (:byte-order :little-endian)
   (volume (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
@@ -111,7 +129,10 @@
   (offset 0 :type (unsigned-byte 64))
   (sequence 0 :type (unsigned-byte 64))
   (length 0 :type (unsigned-byte 32))
-  (data (bytes 0) :type (simple-array (unsigned-byte 8) ((checked-field-length length 1048576)))))
+  (data (bytes 0)
+        :type (bin:custom :reader (lambda (stream) (read-bounded-octets stream length 1048576))
+                          :writer (lambda (data stream) (write-bounded-octets data stream length 1048576))
+                          :lisp-type (simple-array (unsigned-byte 8) (*)))))
 
 ;; Kind 16: optional clean cache configuration; kind 15 uses CHUNK-ENTRY-LAYOUT
 ;; with no provider token, followed by its exact kind-14 payload object.

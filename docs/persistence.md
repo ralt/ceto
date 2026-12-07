@@ -233,8 +233,10 @@ SBCL heap overhead/GC and the kernel page cache need measurement separately;
 these are allocation/cardinality bounds, not a measured hard RSS limit. The current
 index stalls new dirty-sector admission when full; publication and reclamation
 release covered entries. On-disk index spill remains unfinished. The separate
-[clean SSD cache](clean-cache.md) has its own disk and metadata limits. The [NBD layer](nbd.md) bounds
-its pending requests separately.
+[clean SSD cache](clean-cache.md) has its own disk and metadata limits. For upload,
+an indexed sector may also retain one older locally durable reference while a
+newer write is unflushed. Both versions are metadata pointing into the journal, never payload copies or a chain of overwrite history.
+The [NBD layer](nbd.md) bounds its pending requests separately.
 
 Buffered reads already benefit from the OS page cache. `mmap` is a possible
 future record-access mechanism, not a replacement for the sector/version index.

@@ -93,8 +93,10 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
                (eq (journal-session (volume-session-journal session)) session))
     (fail 'ownership-conflict "Volume session is closed"))
   (require-healthy-journal (volume-session-journal session))
-  (unless (= (overlay-sequence (volume-session-overlay session))
-             (journal-sequence (volume-session-journal session)))
+  (unless (and (= (overlay-sequence (volume-session-overlay session))
+                  (journal-sequence (volume-session-journal session)))
+               (= (overlay-durable-sequence (volume-session-overlay session))
+                  (journal-durable-sequence (volume-session-journal session))))
     (setf (journal-failed (volume-session-journal session)) t)
     (fail 'corrupt-state "Session overlay no longer matches journal")))
 
@@ -165,9 +167,12 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
   (sb-thread:with-mutex ((volume-session-mutex session))
     (require-active-session session)
     (let* ((*journal-writer* session) (j (volume-session-journal session)) (before (journal-durable-sequence j)))
-      (prog1 (flush-journal j)
-        (when (and (> (journal-durable-sequence j) before) (volume-session-uploader session))
-          (notify-uploader (volume-session-uploader session)))))))
+      (handler-case
+          (prog1 (flush-journal j)
+            (mark-overlay-durable (volume-session-overlay session) (journal-durable-sequence j))
+            (when (and (> (journal-durable-sequence j) before) (volume-session-uploader session))
+              (notify-uploader (volume-session-uploader session))))
+        (error (e) (setf (journal-failed j) t) (error e))))))
 
 (defun close-volume-session (session)
   "Close the journal without clearing its dirty marker or implicitly flushing."

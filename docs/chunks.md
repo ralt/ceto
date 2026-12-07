@@ -71,8 +71,8 @@ but unflushed writes remain local.
 
 ## Replacement and recovery protocol
 
-1. Check the dirty owner. Stream journal records to find an unpublished chunk
-   that another slot has not claimed.
+1. Check the dirty owner. Find an unpublished durable sector through the bounded
+   journal-reference overlay, excluding chunks already claimed by another slot.
 2. Read its prior contents, if allocated, and merge durable journal updates.
    Preserve untouched sectors; only explicitly unallocated ranges are zeros.
 3. Persist `chunk-pending-N`: the offset, captured sequence, digest, expected
@@ -102,6 +102,20 @@ and is retriggered when they finish. Space release wakes attached NBD admission
 workers. FLUSH still persists locally and never waits for a provider request.
 
 ## Bounds and remaining tradeoffs
+
+The overlay keeps the newest accepted reference and, when needed, one older
+flushed reference per indexed sector. FLUSH advances the durable references;
+publication marks covered versions without releasing newer writes. These are
+rebuildable journal indexes, not a work queue or payload cache. Recovery streams
+the retained journal once and reconciles publication flags from the disk catalog.
+
+Each worker captures only the references for one bounded chunk and reads each
+selected checksummed record once. Preparing another chunk does not rescan the
+journal payload prefix. Fully superseded historical records do not need to be
+uploaded. No disk formats change. FLUSH and work selection still scan the bounded
+metadata overlay, so very large index budgets have a CPU cost. Payload fields use
+lisp-binary custom bulk octet reads/writes; fixed headers stay declarative and
+allocation bounds and version-1 bytes remain unchanged.
 
 Each worker has one bounded chunk plus one bounded journal frame and codec/
 transport scratch allocations. The durable prepared copies reserve up to sixteen

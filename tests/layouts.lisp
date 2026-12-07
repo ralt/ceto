@@ -37,3 +37,18 @@
     (signals corrupt-state (ceto::decode-record (envelope 6 p) 6 'ceto::owner-layout)))
   (signals corrupt-state (ceto::decode-layout 'ceto::cache-layout (bytes 43)))
   (signals corrupt-state (ceto::decode-layout 'ceto::cache-layout (bytes 45))))
+
+(test bulk-octet-fields-preserve-wire-format
+  ;; SHA-256 fixtures assembled independently with Python struct/zlib. Headers,
+  ;; payload bytes and CRC must remain identical to the version-1 contract.
+  (let ((data (bytes 1048576)))
+    (dotimes (i (length data)) (setf (aref data i) (mod (+ (* i 17) 3) 256)))
+    (let ((encoded (ceto::encode-record 4 (ceto::make-write-layout :sequence 1 :offset 4096 :length (length data) :data data))))
+      (is (string= "980200d7de9e57856e67ca09482301a344298ccdf3a7e3eff1671043c867f22a" (ic:byte-array-to-hex-string (ic:digest-sequence :sha256 encoded))))
+      (is (equalp data (ceto::write-layout-data (ceto::decode-record encoded 4 'ceto::write-layout (+ 1048576 40))))))
+    (let ((encoded (ceto::encode-record 14 (ceto::make-chunk-data-layout :volume (filled 16 1) :owner (filled 16 2)
+                                                                      :offset 1048576 :sequence 5 :length (length data) :data data))))
+      (is (string= "88e4a9f39c2a957b4adae9c91e11051af09d97f2cd9d9826d0746568655b0cff" (ic:byte-array-to-hex-string (ic:digest-sequence :sha256 encoded))))
+      (is (equalp data (ceto::chunk-data-layout-data (ceto::decode-record encoded 14 'ceto::chunk-data-layout (+ 1048576 72))))))
+    (signals corrupt-state (ceto::encode-layout (ceto::make-write-layout :length 1048577 :data data)))
+    (signals corrupt-state (ceto::encode-layout (ceto::make-write-layout :length 1 :data data)))))

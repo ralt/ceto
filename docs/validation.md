@@ -400,6 +400,38 @@ Payloads remain on disk; only capped metadata is retained. These tests establish
 correctness/cardinality bounds, not a hard RSS limit, performance result or
 machine-loss guarantee. See [the cache policy and tradeoffs](clean-cache.md).
 
+## Bounded upload indexing and bulk payload codecs
+
+The real BlueStore bootstrap exposed repeated whole-journal scans during chunk
+preparation. Upload now uses rebuildable, bounded sector references and reads
+only the selected records for one chunk. An indexed sector can retain one older
+flushed reference beneath its latest unflushed write. No payload queue is added.
+
+**1,931 Lisp checks** passed on 2026-12-07. New checks cover flushed/unflushed
+overwrite separation, partial-publication restart, current-source corruption and
+preparation reading less than 4 MiB from a journal containing over 32 MiB of
+repeated writes. This is an IO-bound regression, not a throughput benchmark.
+Independent SHA-256 fixtures verify that bulk payload codecs preserve version-1
+wire bytes and reject invalid lengths. Fixed headers still use lisp-binary.
+
+The final codec/index combination also passed **83 S3**, **80 Azure**, **88 GCS**
+and **15 NBD** checks. The original **12 journal/session SIGKILL cases** passed.
+The indexed uploader separately passed all **12 cloud publication SIGKILL cases**
+before the byte-compatible bulk codec change.
+
+Receipts:
+
+- Lisp: `artifacts/persistence/396D0C5861402E943E7BC9479C7F846B/tests.log`.
+- S3: `artifacts/s3/083d4125c95643bf99e455874a194343/report.json`.
+- Azure/GCS: `artifacts/cloud/a73436f558d840328265291766503ffc/`.
+- NBD: `artifacts/nbd/924aaade6d6844eca16dc9045fd35071/report.json`.
+- Journal/session crashes: `artifacts/crash/8ca8f6037299439aace000d36e038b38/report.json`.
+- Indexed-uploader publication crashes: `artifacts/cloud/3d14867ab3f64ab0b71c8f6ddbabbe34/`.
+
+These establish local correctness and bounded preparation IO, not hard RSS limits,
+cloud performance or machine-loss safety. FLUSH/work selection still scan bounded
+metadata; disk-catalog lookup and replacement still have linear costs.
+
 ## Live administration and operational statistics
 
 `./scripts/test-admin.sh` exercises the real loopback Swank listener (SLIME 2.30)

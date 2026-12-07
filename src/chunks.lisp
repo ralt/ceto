@@ -169,6 +169,7 @@
             (punch-journal-prefix (volume-session-journal session))
             (setf (volume-session-chunks session) backing
                   (overlay-backing (volume-session-overlay session)) backing)
+            (scan-chunk-catalog backing (lambda (entry) (mark-chunk-published backing entry)))
             (open-clean-cache backing)))))))
 
 (defun pending-chunks-p (backing)
@@ -213,20 +214,48 @@
           do (replace output data :start1 (- position offset) :start2 (- position base) :end2 (+ (- position base) count)))
     (values output :data)))
 
-(defun scan-upload-journal (session function)
-  "Capture a durable boundary and stream through a separate FD. No payload queue."
-  (let* ((j (volume-session-journal session)) (copy nil))
-    (sb-thread:with-mutex ((volume-session-mutex session))
-      (require-active-session session)
-      (sb-thread:with-mutex ((journal-mutex j))
-        (setf copy (%make-journal :cache (journal-cache j) :id (journal-id j)
-                                 :durable-end (journal-durable-end j) :durable-sequence (journal-durable-sequence j)
-                                 :base-end (journal-base-end j) :base-sequence (journal-base-sequence j)))))
-    (with-open-file (stream (merge-pathnames "journal" (cache-directory (journal-cache j))) :element-type '(unsigned-byte 8))
-      (setf (journal-stream copy) stream)
-      (handler-case (scan-journal copy function)
-        (corrupt-state (e) (setf (journal-failed j) t) (error e))))
-    copy))
+(defun mark-chunk-published (backing entry)
+  "Caller holds the session lock, or is attaching before exposing the session."
+  (let* ((session (chunk-backing-session backing)) (overlay (volume-session-overlay session))
+         (sector (overlay-sector-size overlay)) (sequence (chunk-entry-layout-sequence entry))
+         (offset (chunk-entry-layout-offset entry)))
+    (loop for index from (/ offset sector) below (/ (min (+ offset (chunk-backing-size backing))
+                                                       (cache-size (journal-cache (volume-session-journal session)))) sector) do
+      (let ((reference (gethash index (overlay-sectors overlay))))
+        (when reference
+          (let ((durable (durable-overlay-reference reference)))
+            (when (and durable (<= (journal-record-sequence (overlay-reference-record durable)) sequence))
+              (setf (overlay-reference-published durable) t))
+            (when (<= (journal-record-sequence (overlay-reference-record reference)) sequence)
+              (setf (overlay-reference-published reference) t))))))))
+
+(defun capture-durable-chunk (session offset length)
+  "Capture at most one chunk of metadata; preserve a durable version under a newer unflushed write."
+  (sb-thread:with-mutex ((volume-session-mutex session))
+    (require-active-session session)
+    (let* ((overlay (volume-session-overlay session)) (sector (overlay-sector-size overlay))
+           (view (make-overlay sector (/ length sector)))
+           (sequence (journal-durable-sequence (volume-session-journal session))))
+      (loop for index from (/ offset sector) below (/ (+ offset length) sector) do
+        (let ((reference (gethash index (overlay-sectors overlay))))
+          (when reference
+            (let ((durable (durable-overlay-reference reference)))
+              (when durable
+                (unless (<= (journal-record-sequence (overlay-reference-record durable)) sequence)
+                  (fail 'corrupt-state "Upload reference exceeds durable frontier"))
+                (setf (gethash index (overlay-sectors view)) durable))))))
+      (values (snapshot-overlay-read view offset length) sequence sector))))
+
+(defun select-durable-chunk (session size busy)
+  (sb-thread:with-mutex ((volume-session-mutex session))
+    (require-active-session session)
+    (block found
+      (maphash (lambda (index reference)
+                 (when (durable-overlay-reference reference)
+                   (let ((offset (* size (floor (* index (overlay-sector-size (volume-session-overlay session))) size))))
+                     (unless (member offset busy) (return-from found offset)))))
+               (overlay-sectors (volume-session-overlay session)))
+      nil)))
 
 (defun read-pending-entry (backing slot)
   (with-open-file (stream (chunk-pending-path backing slot) :element-type '(unsigned-byte 8))
@@ -260,27 +289,18 @@
     (dotimes (i +maximum-chunk-workers+)
       (when (probe-file (chunk-pending-path backing i))
         (push (chunk-entry-layout-offset (read-pending-entry backing i)) busy)))
-    (scan-upload-journal session
-      (lambda (start data record)
-        (loop for base from (* size (floor start size)) below (+ start (length data)) by size do
-          (unless (or offset (member base busy))
-            (let ((entry (lookup-chunk backing base)))
-              (when (> (journal-record-sequence record) (if entry (chunk-entry-layout-sequence entry) 0))
-                (setf offset base)))))))
+    (setf offset (select-durable-chunk session size busy))
     (unless offset (return-from prepare-chunk nil))
     (let* ((old (lookup-chunk backing offset)) (data (fetch-chunk backing offset old))
-           (snapshot (scan-upload-journal session
-                       (lambda (start payload record)
-                         (declare (ignore record))
-                         (let ((left (max start offset)) (right (min (+ start (length payload)) (+ offset (length data)))))
-                           (when (< left right)
-                             (replace data payload :start1 (- left offset) :end1 (- right offset)
-                                                   :start2 (- left start) :end2 (- right start)))))))
-           (body (encode-record 14 (make-chunk-data-layout
-                                   :volume (cache-volume (journal-cache (volume-session-journal session)))
-                                   :owner (volume-session-owner session) :offset offset
-                                   :sequence (journal-durable-sequence snapshot) :length (length data) :data data)))
-           (entry (set-entry-token (make-chunk-entry-layout :offset offset :sequence (journal-durable-sequence snapshot)
+           (sequence nil)
+           (body (multiple-value-bind (groups captured sector) (capture-durable-chunk session offset (length data))
+                   (setf sequence captured)
+                   (complete-overlay-read (volume-session-journal session) nil offset (length data) sector groups nil data)
+                   (encode-record 14 (make-chunk-data-layout
+                                      :volume (cache-volume (journal-cache (volume-session-journal session)))
+                                      :owner (volume-session-owner session) :offset offset
+                                      :sequence captured :length (length data) :data data))))
+           (entry (set-entry-token (make-chunk-entry-layout :offset offset :sequence sequence
                                                           :digest (ic:digest-sequence :sha256 body))
                                    (when old (entry-token old)))))
       ;; Check the catalog's next entry fits before any remote mutation.
@@ -316,15 +336,12 @@
   (let* ((backing (volume-session-chunks session)) (j (volume-session-journal session))
          (target nil) (end nil) (complete t))
     (when (pending-chunks-p backing) (return-from %reclaim-published-journal nil))
-    (let ((snapshot
-            (scan-upload-journal session
-              (lambda (start data record)
-                (loop with size = (chunk-backing-size backing)
-                      for base from (* size (floor start size)) below (+ start (length data)) by size
-                      for entry = (lookup-chunk backing base)
-                      unless (and entry (>= (chunk-entry-layout-sequence entry) (journal-record-sequence record)))
-                        do (setf complete nil))))))
-      (setf target (journal-durable-sequence snapshot) end (journal-durable-end snapshot)))
+    (sb-thread:with-mutex ((volume-session-mutex session))
+      (require-active-session session)
+      (maphash (lambda (index reference) (declare (ignore index))
+                 (when (durable-overlay-reference reference) (setf complete nil)))
+               (overlay-sectors (volume-session-overlay session)))
+      (setf target (journal-durable-sequence j) end (journal-durable-end j)))
     (unless (and complete (> target (journal-base-sequence j))) (return-from %reclaim-published-journal nil))
     (replace-chunk-catalog backing :covered target)
     (sb-thread:with-mutex ((volume-session-mutex session))
@@ -389,6 +406,7 @@
               (fail 'corrupt-state "Prepared chunk would roll back the catalog")))
           (set-entry-token entry version)
           (replace-chunk-catalog backing :entry entry)
+          (sb-thread:with-mutex ((volume-session-mutex session)) (mark-chunk-published backing entry))
           (clean-cache-put backing entry body)
           (delete-file (chunk-pending-path backing slot))
           (sync-directory (cache-directory (journal-cache (volume-session-journal session))))
