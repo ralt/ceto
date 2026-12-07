@@ -30,16 +30,20 @@ one journal are serialized internally. The cache directory is private service
 state: do not unlink/replace its lock file, clone a mounted cache or modify files
 behind an open journal. This is a local-filesystem lock, not a distributed fence.
 
-The provider-neutral object interface has two operations so far:
+The provider-neutral object interface currently provides:
 
 - `object-read`: return bytes plus an opaque version, or absent; errors propagate.
 - `object-replace`: atomically create if absent, or replace if a version matches.
   A lost comparison signals an ownership conflict. A timed-out request has an
   ambiguous outcome; callers must stop and reconcile rather than blindly retry.
+- `object-read-range`: return an exact bounded byte range at an expected version.
+  Missing objects, failed preconditions and short ranges signal errors, never holes.
 
-Only an in-memory backend exists, for tests. Reads/writes copy buffers and its
-conditional updates are mutex-protected. It supplies no durability or network
-failure evidence. Cloud range reads, immutable payloads and deletion come later.
+The in-memory test backend copies buffers and protects conditional operations
+with a mutex. The [S3 backend](s3.md) uses native conditional requests and bounded
+version-checked ranges; local HTTP tests exercise claim ambiguity and recovery.
+No live cloud durability claim follows from those tests. Remote payload mapping,
+upload and deletion/reclamation remain unfinished.
 
 `create-volume` creates a clean head. `open-volume-session` takes an already-open,
 validated journal and returns an inspectable session only after ownership is

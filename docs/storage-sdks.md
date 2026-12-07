@@ -1,9 +1,9 @@
 # Reusing cloud-storage clients
 
 Ceto targets Amazon S3, Azure Blob Storage and Google Cloud Storage (GCS).
-Drakma is approved for the HTTP transport. ZS3 was approved for an isolated
-S3 evaluation, not yet as an application dependency. Ceto's application manifest
-and lock are unchanged by this evaluation.
+Drakma and pinned, patched ZS3 are approved runtime dependencies. The
+[S3 adapter](s3.md) now uses the SDK. The evaluation below was performed in an
+isolated environment before that adoption; its own manifest and lock are retained.
 
 ## S3: reuse ZS3 with a reviewed patch
 
@@ -40,13 +40,14 @@ The allocation cap and conditional PUT arguments are missing facilities; disable
 TLS verification is an unsafe default for this application. These are distinct
 findings, rather than a claim that the SDK cannot be reused.
 
-The [local patch](../evaluations/zs3/zs3.patch) adds 67 lines and removes 12 across
-four SDK files. It adds conditional PUT arguments, response limits and exact
+The [initial evaluation patch](https://github.com/ralt/ceto/blob/a1c7dea/evaluations/zs3/zs3.patch)
+added 67 lines and removed 12 across four SDK files. It adds conditional PUT arguments, response limits and exact
 reads, returned-stream ownership, explicit TLS/timeout controls and path-style
 custom endpoints. It retains the SDK's signing and protocol implementation.
 With a response cap enabled, unknown-length responses fail closed; accepting
-bounded chunked responses would need more work. The patch is not published
-upstream and is not applied to Ceto's application dependencies.
+bounded chunked responses would need more work. The [runtime patch](../patches/zs3.patch) also adds redirect control and an opt-in
+conditional-GET error path that preserves the HTTP status. It is applied to
+Ceto's project-local dependency source and has not been published upstream.
 
 ## Integration rules remain Ceto's responsibility
 
@@ -58,8 +59,8 @@ upstream and is not applied to Ceto's application dependencies.
   head, preserving the existing owner protocol. Do not equate errors with an
   operation having made no changes.
 - ZS3's conditional GET returns NIL plus headers on a failed precondition.
-  The adapter must translate that to an error. It must not interpret it as a
-  missing object or an unallocated range.
+  Ceto enables the patched error path and validates HTTP status before
+  translating it. It must not interpret NIL as a missing object or unallocated range.
 - Set independent body and concurrency limits. A body cap does not establish a
   hard RSS limit, bound all HTTP header/XML parser overhead, or prove GC latency.
 - Require certificate verification and known endpoints. Redirect policy needs
@@ -114,6 +115,7 @@ does not validate S3 signatures, so this is a separate reference check, not live
 AWS authentication or authorization evidence.
 
 Successful fixture IDs were cleaned. Earlier failed fixtures and logs are
-retained locally. Normal Ceto tests were not rerun: this change adds an isolated
-SDK evaluation and documentation, without changing application code or dependencies.
+retained locally. The original evaluation did not change application code or dependencies. The
+subsequent [adapter validation](validation.md#s3-adapter) covers the adopted SDK
+and Ceto integration.
 No live cloud, Ceph, kernel-device or storage-engine performance test was performed.

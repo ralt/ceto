@@ -1,22 +1,22 @@
 # Isolated ZS3 evaluation
 
 This evaluates reuse of ZS3 for Ceto's S3 adapter. It is not part of Ceto's runtime
-or normal test systems. Drakma is approved for the adapters; ZS3 is approved only
-for this evaluation. Application `qlfile`, `qlfile.lock`, `.qlot/` and global
-Quicklisp are unchanged.
+or normal test systems. Drakma and patched ZS3 are now approved runtime dependencies. This evaluator
+still uses a separate environment and does not modify application `qlfile`,
+`qlfile.lock`, `.qlot/` or global Quicklisp.
 
 ZS3 is pinned to `afa0ad9f0f3d16facb07ae00a7f2271ba4a9f073`.
 The evaluation uses Quicklisp `2024-10-12`, Drakma 2.0.10, Ironclad 0.61,
 CXML `20200610-git` and CL+SSL `20231021-git`. The evaluation has its own manifest
 and lock. ZS3 source and patch context retain the upstream BSD terms in
-[ZS3-LICENSE](ZS3-LICENSE); evaluation scripts are GPL-3.0-only.
+[ZS3-LICENSE](../../patches/ZS3-LICENSE); evaluation scripts are GPL-3.0-only.
 
 From the repository root, after the normal `./scripts/deps.sh install`:
 
 ```sh
 mkdir -p artifacts/evaluation/.zs3-env
 cp evaluations/zs3/qlfile evaluations/zs3/qlfile.lock artifacts/evaluation/.zs3-env/
-export XDG_CACHE_HOME="$PWD/artifacts/evaluation/zs3-20261204/cache"
+export XDG_CACHE_HOME="$PWD/artifacts/evaluation/.zs3-cache"
 (
   cd artifacts/evaluation/.zs3-env
   ../../.tools/qlot-1.8.4/bin/qlot install --no-cache
@@ -34,13 +34,15 @@ additional host Python library is installed. No real cloud credentials are used.
 All test HTTP connections and HTTPS tunnels terminate on localhost.
 
 `prepare.py` copies the pinned SDK into an ignored directory and generates
-[zs3.patch](zs3.patch). Installed source is not edited. A fresh worker first loads
+[the SDK patch](../../patches/zs3.patch). Installed source is not edited. A fresh worker first loads
 the original SDK; the patched worker additionally loads the four modified source
 files. Neither changes the application environment. The patch currently adds:
 
-- Conditional PUT arguments, including `put-vector` forwarding.
+- Conditional PUT arguments, including `put-vector` forwarding, and opt-in
+  conditional-GET errors that retain HTTP status.
 - Path-style custom endpoints, certificate verification/CA controls and a
-  connection/read timeout passed through to Drakma.
+  connection/read timeout passed through to Drakma. Ceto also disables SDK redirects
+  through the added policy switch.
 - An optional body-size cap, checked before allocation and before error XML
   buffering. With a cap enabled, unknown-length responses fail closed.
 - Exact reads and explicit transfer of ownership for returned response streams.

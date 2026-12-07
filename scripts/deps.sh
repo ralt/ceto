@@ -9,7 +9,7 @@ qlot_sha256=1b97df7d7ac3b32f6350d0519a048792f2c4da497d43e6346bbe47e488b50ff4
 tool_parent="$PWD/artifacts/.tools"
 tool_root="$tool_parent/qlot-$qlot_version"
 archive="$tool_parent/qlot-$qlot_version.tar.gz"
-export XDG_CACHE_HOME="${CETO_TOOL_CACHE:-$PWD/artifacts/tool-cache}"
+export XDG_CACHE_HOME="${CETO_TOOL_CACHE:-$PWD/artifacts/.tool-cache}"
 action=${1:-install}
 if [[ $# -gt 0 ]]; then shift; fi
 
@@ -32,6 +32,9 @@ if [[ ! -x "$tool_root/bin/qlot" ]]; then
 fi
 
 case "$action" in
-    install|update) exec "$tool_root/bin/qlot" "$action" --no-cache "$@" ;;
+    install|update)
+        "$tool_root/bin/qlot" "$action" --no-cache "$@"
+        python3 scripts/patch-deps.py
+        ;;
     *) exec "$tool_root/bin/qlot" "$action" "$@" ;;
 esac

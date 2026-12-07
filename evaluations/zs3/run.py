@@ -168,7 +168,7 @@ def main():
                     ['sbcl', '--noinform', '--no-sysinit', '--no-userinit', '--disable-debugger',
                      '--script', 'evaluations/zs3/worker.lisp', mode, str(proxy.server_port), bucket,
                      str(RUN), str(TLS_SERVER.server_port), str(cert)], cwd=ROOT,
-                    env={**os.environ, 'XDG_CACHE_HOME': str(ROOT / 'artifacts/evaluation/zs3-20261204/cache')},
+                    env={**os.environ, 'XDG_CACHE_HOME': str(ROOT / 'artifacts/evaluation/.zs3-cache')},
                     stdout=output, stderr=subprocess.STDOUT, timeout=90)
             findings = [line for line in log.read_text().splitlines() if line.startswith('RESULT ')]
             report['results'][mode] = findings

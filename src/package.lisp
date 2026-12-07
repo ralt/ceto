@@ -3,7 +3,9 @@
   (:use #:cl)
   (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams)
                     (#:sock #:sb-bsd-sockets))
-  (:export #:storage-error #:corrupt-state #:ownership-conflict #:capacity-exhausted
+  (:export #:object-store-error #:ambiguous-object-write
+           #:object-read-range
+           #:storage-error #:corrupt-state #:ownership-conflict #:capacity-exhausted
            #:new-id #:create-cache #:open-cache #:close-cache
            #:cache-volume #:cache-id #:cache-size #:cache-sector-size
            #:object-read #:object-replace #:make-memory-store
@@ -18,6 +20,8 @@
 (define-condition storage-error (error)
   ((reason :initarg :reason :reader storage-error-reason))
   (:report (lambda (c s) (write-string (storage-error-reason c) s))))
+(define-condition object-store-error (storage-error) ())
+(define-condition ambiguous-object-write (object-store-error) ())
 (define-condition corrupt-state (storage-error) ())
 (define-condition ownership-conflict (storage-error) ())
 (define-condition capacity-exhausted (storage-error) ())

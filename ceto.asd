@@ -1,9 +1,10 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (asdf:defsystem "ceto"
-  :description "Object-backed block volumes: local persistence and native NBD"
+  :description "Object-backed block volumes: local journal, native NBD and S3 primitives"
   :version "0.1.0"
   :license "GPL-3.0-only"
-  :depends-on ("sb-posix" "sb-bsd-sockets" "ironclad" "lisp-binary" "flexi-streams")
+  :depends-on ("sb-posix" "sb-bsd-sockets" "ironclad" "lisp-binary" "flexi-streams"
+               "zs3" "drakma" "puri")
   :in-order-to ((test-op (test-op "ceto/tests")))
   :serial t
   :components ((:file "src/package")
@@ -14,6 +15,8 @@
                (:file "src/journal")
                (:file "src/overlay")
                (:file "src/session")
+               (:file "src/s3-package")
+               (:file "src/s3")
                (:file "src/nbd-wire")
                (:file "src/nbd")))
 
@@ -23,8 +26,18 @@
   :depends-on ("ceto" (:version "fiveam" "1.4.3"))
   :serial t
   :components ((:file "tests/persistence") (:file "tests/session") (:file "tests/overlay")
-               (:file "tests/layouts") (:file "tests/nbd-wire"))
+               (:file "tests/layouts") (:file "tests/nbd-wire") (:file "tests/object-store"))
   :perform (test-op (operation component)
              (declare (ignore operation component))
              (unless (uiop:symbol-call :ceto/tests :run-tests)
                (error "Ceto persistence tests failed; fixtures retained"))))
+
+(asdf:defsystem "ceto/s3-tests"
+  :description "Local HTTP S3 adapter regressions"
+  :license "GPL-3.0-only"
+  :depends-on ("ceto/tests")
+  :components ((:file "tests/s3"))
+  :perform (test-op (operation component)
+             (declare (ignore operation component))
+             (unless (uiop:symbol-call :ceto/tests :run-s3-tests)
+               (error "S3 adapter regressions failed; fixtures retained"))))

@@ -10,7 +10,7 @@ Flexi-Streams 1.0.20 and FiveAM 1.4.3.
 No running containers. ASDF declares the codecs as runtime dependencies and FiveAM
 only for `ceto/tests`.
 
-- **1,704 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+- **1,714 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
   version rejection, cache identity mismatch/corruption and exclusive locking.
 - Logical sector geometry persists across reopen. A 512-byte-sector journal
   flushes/replays; invalid geometry and cache/remote sector mismatches fail.
@@ -89,8 +89,8 @@ only for `ceto/tests`.
 
 Final run fixtures:
 
-- `artifacts/persistence/0416ACE781C3CF785CFE83C562E5C923/`
-- `artifacts/crash/a0fcbde35a454259b819f5b328a9e76c/report.json`
+- `artifacts/persistence/8C37867BD2B853A04F3D1323C041740A/`
+- `artifacts/crash/18d9c40da57b4e04a451e9f0f08e20d0/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash
@@ -143,7 +143,7 @@ local evaluation tools; it is not a runtime dependency of Ceto. The
   an implicit flush. Idle shutdown removed its socket; replacing the path with
   a test-created file before shutdown preserved that file.
 
-Final report: `artifacts/nbd/ebd24c53623a4660a985d5feef62f5b4/report.json`.
+Final report: `artifacts/nbd/79bba119154a459fbdc273aa8581fae5/report.json`.
 Worker logs, expected model and cache fixtures remain beside it, along with
 previous failed runs. Temporary sockets are cleaned only by their exact test
 owner. No kernel module, host block device, filesystem mount, container or Ceph
@@ -249,22 +249,49 @@ were stopped afterward without deleting their volumes.
 
 ## ZS3 reuse evaluation
 
-An isolated [SDK evaluation](storage-sdks.md) pins ZS3 at
+The [SDK evaluation](storage-sdks.md) pins ZS3 at
 `afa0ad9f0f3d16facb07ae00a7f2271ba4a9f073`. It reproduces short reads returned
 with a zero-filled remainder, closed returned streams, uncapped Content-Length
-allocation requests and default TLS verification being disabled. A local
-67-line addition/12-line removal patch passes exact/bounded reads, conditional
+allocation requests and default TLS verification being disabled. The reviewed
+runtime patch (74 additions, 13 removals) passes exact/bounded reads, conditional
 PUTs with one winner among eight concurrent creates, TLS trust/hostname checks,
 timeouts and path-style endpoints. Response limits include PUT error bodies.
+Ceto also disables redirects and retries and requests explicit conditional-GET
+failure signaling. Patched ZS3 is now a locked runtime dependency.
 
 All 41 captured signatures match the independent botocore S3SigV4Auth reference.
 Faults verify lost replies after commit and why default retries are unsuitable
-for ambiguous conditional publication. This does not exercise a live cloud or
-Ceto's provider adapter. ZS3 remains evaluation-only; application dependencies
-and lock are unchanged. Final receipts:
-`artifacts/evaluation/zs3-20261204/runs/c033d795ac4042ae8da90acaac9b64c6/`.
+for ambiguous conditional publication. This does not exercise a live cloud.
+Final receipt:
+`artifacts/evaluation/zs3-20261204/runs/5d0dbb7a53724b36883804746e010d43/report.json`.
 The [harness](../evaluations/zs3/README.md) describes reproduction and exact-fixture
 cleanup. Earlier failed fixtures are retained.
+
+## S3 adapter
+
+Command: `./scripts/test-s3.sh`, with only the local Moto service running.
+**64 FiveAM checks passed** over actual HTTP through a fault proxy:
+
+- Conditional writes, private byte buffers, exact version-checked ranges,
+  missing keys and stale versions behave according to the object-store contract.
+- Short/oversized bodies, invalid ETags, ignored ranges, false error codes,
+  redirects, timeouts and lost mutation replies fail explicitly. Captured request
+  counts verify that failed operations are not blindly retried.
+- Transfer concurrency and body sizes have independent caps. Credential refresh
+  happens per request; callback failures are sanitized and release transfer slots.
+- A dirty-session claim whose reply is lost can be reconciled by reopening the
+  original private cache. Provider outages do not prevent local writes/flushes
+  in an attached session, but do prevent unsafe attachment. A fresh cache cannot
+  take over a dirty volume.
+
+Report: `artifacts/s3/56cbe0ceb0394c1ca10fb737a160b098/report.json`.
+Successful cleanup removes only keys recorded as created by that test run;
+failed fixtures are exported and retained. The main ASDF runtime loads ZS3,
+Drakma and the adapter without loading FiveAM.
+
+These are object primitives and remote ownership-marker tests. Payload upload,
+reclamation, live-cloud behaviour, Azure/GCS adapters and kernel NBD/Ceph
+integration are still unverified or unfinished.
 
 ## Existing implementation comparison
 

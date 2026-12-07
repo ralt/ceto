@@ -6,6 +6,10 @@
 (defgeneric object-replace (store key expected-version bytes)
   (:documentation "Atomic conditional PUT; NIL means create-if-absent. Return new version or signal ownership-conflict. Timeouts are ambiguous; never blindly retry."))
 
+(defgeneric object-read-range (store key expected-version offset length)
+  (:documentation "Return exactly LENGTH bytes from EXPECTED-VERSION. Missing data,
+version mismatch, short ranges and provider failures are errors, never holes."))
+
 (defstruct (memory-store (:constructor make-memory-store ()))
   (objects (make-hash-table :test 'equal)) (next-version 0)
   (mutex (sb-thread:make-mutex :name "test object store")))
@@ -22,6 +26,22 @@
     (let ((version (incf (memory-store-next-version store))))
       (setf (gethash key (memory-store-objects store)) (cons (copy-seq data) version))
       version)))
+
+(defun validate-object-range (offset length)
+  (unless (and (typep offset '(unsigned-byte 64)) (typep length '(integer 1 1048576))
+               (<= (+ offset length) 18446744073709551616))
+    (fail 'storage-error "Invalid bounded object range")))
+
+(defmethod object-read-range ((store memory-store) key expected-version offset length)
+  (validate-object-range offset length)
+  (sb-thread:with-mutex ((memory-store-mutex store))
+    (let ((entry (gethash key (memory-store-objects store))))
+      (unless entry (fail 'corrupt-state "Required object is missing"))
+      (unless (and expected-version (eql expected-version (cdr entry)))
+        (fail 'ownership-conflict "Object version changed"))
+      (unless (<= (+ offset length) (length (car entry)))
+        (fail 'corrupt-state "Object range exceeds stored bytes"))
+      (subseq (car entry) offset (+ offset length)))))
 
 (defun volume-key (volume)
   (format nil "volumes/~{~2,'0x~}/head" (coerce volume 'list)))

@@ -85,7 +85,7 @@ operational policies without restarting. Its native compiler, specialized arrays
 type declarations and profiling tools also let measured hot paths be optimized
 within the same dynamic system. Implement a limited native NBD server so Ceto
 owns request scheduling and bounded queues. The tradeoffs are owning protocol
-conformance and cloud-provider adapters, and measuring GC latency under load. Journal
+conformance, cloud-provider adapters and SDK integration, and measuring GC latency under load. Journal
 formats and durability rules remain explicit, versioned contracts.
 
 A sparse-file Ceph lab exists. Separate SBCL/NBD and object-storage prototypes
@@ -94,11 +94,12 @@ object-backed volume service is not implemented. A
 [persistence library](persistence.md) now
 implements identity files, local locking, bounded journal append and flush/replay,
 plus a coherent local read overlay with seeded byte-model and process-kill tests.
-Remote marker tests use an
-in-memory backend. Same-host dirty-session recovery is tested separately;
+Remote marker tests use memory and [S3 object backends](s3.md), including real
+HTTP claim/reconciliation tests against a local emulator. Same-host dirty-session recovery is tested separately;
 a [native Unix-socket NBD server](nbd.md) connects READ, WRITE and FLUSH to that
 session API with bounded queues and separate admission/read workers. Distributed
-ownership, cloud adapters, kernel NBD and Ceph integration remain unfinished.
+ownership, Azure/GCS adapters, data upload/reclamation, kernel NBD and Ceph
+integration remain unfinished.
 Existing results do not prove machine-loss safety.
 
 [Protocol details](design-notes.md) · [Validation evidence](validation.md) ·

@@ -20,9 +20,11 @@ actual evidence.
   Ironclad and `fs` for Flexi-Streams. Keep dependency names explicit in ASDF.
 - Use Qlot with the committed `qlfile` and `qlfile.lock`. Install/update through
   `scripts/deps.sh`; tests use the project-local `.qlot/` environment. Do not
-  modify the user's global Quicklisp or add tests for Qlot itself.
-- Drakma is approved for the cloud adapters. ZS3 is approved for an isolated
-  evaluation only; ask before adding it as a Ceto runtime dependency. Target
+  modify the user's global Quicklisp or add tests for Qlot itself. Keep caches
+  containing dependency sources under hidden directories so project discovery
+  cannot mistake evaluation copies for application dependencies.
+- Drakma and pinned, patched ZS3 are approved for the cloud adapters. Keep
+  the SDK patch reviewed and project-local; do not modify shared caches. Target
   Amazon S3, Azure Blob Storage and Google Cloud Storage (GCS).
 - SBCL's bundled `sb-bsd-sockets` is approved for the native Unix-socket NBD layer.
 - Match LOCAL-DISK durability. Flush to the local journal; upload asynchronously.
@@ -42,8 +44,9 @@ actual evidence.
 - Run the harness and stress tests locally. Do not configure GitHub Actions.
 - The current lab uses sparse files directly. The Lisp persistence library has
   a journal, coherent sector overlay, same-host dirty-session recovery and an in-memory object-store test
-  backend. A bounded native Unix-socket NBD server exercises that library; cloud
-  adapters, kernel NBD/Ceph integration and distributed writer fencing remain unfinished.
+  backend plus bounded S3 object primitives. A native Unix-socket NBD server
+  exercises that library. Azure/GCS adapters, payload upload/reclamation, kernel
+  NBD/Ceph integration and distributed writer fencing remain unfinished.
   Recovery requires a unique Linux machine ID and the original private cache path;
   never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.
 - `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;
@@ -51,3 +54,5 @@ actual evidence.
 - Work directly on `main` for now; do not create development branches unless the
   user asks. Use small, coherent, tested commits with motivation in their bodies
   and push as work proceeds, as authorized by the user.
+- The main `ceto` ASDF system loads every runtime dependency so it can be saved
+  as an application image. Keep only development/test libraries in test systems.

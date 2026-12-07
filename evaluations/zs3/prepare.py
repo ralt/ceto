@@ -27,7 +27,7 @@ def main():
         original = (SOURCE / name).read_text()
         text = original
         if name == 'package.lisp':
-            text = replace(text, '(:export #:*use-ssl*', '''(:export #:*path-style* #:*ssl-verify* #:*ssl-ca-file*
+            text = replace(text, '(:export #:*use-ssl*', '''(:export #:*follow-redirects* #:*path-style* #:*ssl-verify* #:*ssl-ca-file*
            #:*connection-timeout* #:*maximum-response-size*
            #:*use-ssl*''')
         elif name == 'request.lisp':
@@ -48,6 +48,9 @@ def main():
                                 :connection-timeout *connection-timeout*
                                 :want-stream''')
         elif name == 'response.lisp':
+            text = replace(text, '(defvar *backoff* (cons 3 100)', '(defvar *follow-redirects* t)\n\n(defvar *backoff* (cons 3 100)')
+            for condition_type in ['temporary-redirect', 'authorization-header-malformed', 'permanent-redirect']:
+                text = replace(text, '(' + condition_type + ' (condition)\n', '(' + condition_type + ' (condition)\n          (unless *follow-redirects* (error condition))\n')
             text = replace(text, '''                         body-stream
                          keep-stream''', '''                         body-stream
                          handoff-stream
@@ -114,6 +117,10 @@ def main():
   response)
 
 ''' + text[end:]
+            text = replace(text, '(defun get-object (bucket key &key',
+                           '(defun get-object (bucket key &key signal-precondition-failed')
+            text = replace(text, '(precondition-failed (c)\n',
+                           '(precondition-failed (c)\n            (when signal-precondition-failed (error c))\n')
             text = replace(text, ''':body-stream t
                                             :handler handler''', ''':body-stream t
                                             :handoff-stream (eql output :stream)
@@ -139,7 +146,7 @@ def main():
         (TARGET / name).write_text(text)
         patch.extend(difflib.unified_diff(original.splitlines(True), text.splitlines(True),
                                          fromfile='a/' + name, tofile='b/' + name))
-    (ROOT / 'evaluations/zs3/zs3.patch').write_text(''.join(patch))
+    (ROOT / 'patches/zs3.patch').write_text(''.join(patch))
     print(TARGET)
 
 

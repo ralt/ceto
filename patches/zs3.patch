@@ -5,7 +5,7 @@
             #:delete-tagging)
    ;; Misc.
 -  (:export #:*use-ssl*
-+  (:export #:*path-style* #:*ssl-verify* #:*ssl-ca-file*
++  (:export #:*follow-redirects* #:*path-style* #:*ssl-verify* #:*ssl-ca-file*
 +           #:*connection-timeout* #:*maximum-response-size*
 +           #:*use-ssl*
             #:*use-keep-alive*
@@ -70,16 +70,18 @@
            (progn
              (when *use-keep-alive*
                (unless (eq *keep-alive-stream* stream)
-@@ -134,7 +140,7 @@
+@@ -134,7 +140,9 @@
            (with-open-stream (stream stream)
              (declare (ignorable stream))
              (setq *keep-alive-stream* nil)
 -            (funcall handler response))))))
 +            (funcall handler response)))))))
++
++(defvar *follow-redirects* t)
  
  (defvar *backoff* (cons 3 100)
    "Used as the default value of :BACKOFF when submitting a request.
-@@ -143,7 +149,7 @@
+@@ -143,7 +151,7 @@
     the second time. Each subsequent attempt will double that time.")
  
  (defun submit-request (request
@@ -88,7 +90,7 @@
                           (keep-stream *use-keep-alive*)
                           (handler 'specialize-response))
    ;; The original endpoint has to be stashed so it can be updated as
-@@ -158,6 +164,7 @@
+@@ -158,20 +166,24 @@
            (let ((response (request-response request
                                              :keep-stream keep-stream
                                              :body-stream body-stream
@@ -96,6 +98,23 @@
                                              :handler handler)))
              (maybe-signal-error response)
              (setf (request response) request)
+             (return response))
+         (temporary-redirect (condition)
++          (unless *follow-redirects* (error condition))
+           (setf (endpoint request)
+                 (request-error-endpoint condition)))
+         (authorization-header-malformed (condition)
++          (unless *follow-redirects* (error condition))
+           (let ((region (request-error-region condition)))
+             (setf (redirection-data original-endpoint (bucket request))
+                   (list (endpoint request)
+                         region))
+             (setf (region request) region)))
+         (permanent-redirect (condition)
++          (unless *follow-redirects* (error condition))
+           ;; Remember the new endpoint long-term
+           (let ((new-endpoint (request-error-endpoint condition))
+                 (new-region (cdr (assoc :x-amz-bucket-region
 --- a/interface.lisp
 +++ b/interface.lisp
 @@ -204,17 +204,48 @@
@@ -153,7 +172,16 @@
    response)
  
  (defun make-string-writer-handler (external-format)
-@@ -288,6 +319,7 @@
+@@ -227,7 +258,7 @@
+ 
+ 
+ 
+-(defun get-object (bucket key &key
++(defun get-object (bucket key &key signal-precondition-failed
+                                 when-modified-since
+                                 unless-modified-since
+                                 when-etag-matches
+@@ -288,9 +319,11 @@
                                              :keep-stream (or (eql output :stream)
                                                               *use-keep-alive*)
                                              :body-stream t
@@ -161,7 +189,11 @@
                                              :handler handler)))
                (values (body response) (http-headers response)))
            (precondition-failed (c)
-@@ -360,6 +392,7 @@
++            (when signal-precondition-failed (error c))
+             (throw 'not-modified
+               (values nil
+                       (http-headers (request-error-response c))))))))))
+@@ -360,6 +393,7 @@
                    tagging)))
  
  (defun put-object (object bucket key &key
@@ -169,7 +201,7 @@
                                         access-policy
                                         public
                                         metadata
-@@ -399,6 +432,8 @@
+@@ -399,6 +433,8 @@
                                                (cons "tagging" (format-tagging-header tagging)))))
                                     :extra-http-headers
                                     (parameters-alist
@@ -178,7 +210,7 @@
                                      :cache-control cache-control
                                      :content-encoding content-encoding
                                      :content-disposition content-disposition
-@@ -410,6 +445,7 @@
+@@ -410,6 +446,7 @@
  
  
  (defun put-vector (vector bucket key &key
@@ -186,7 +218,7 @@
                     start end
                     access-policy
                     public
-@@ -426,6 +462,8 @@
+@@ -426,6 +463,8 @@
    (when (or start end)
      (setf vector (subseq vector (or start 0) end)))
    (put-object vector bucket key

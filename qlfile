@@ -1,3 +1,6 @@
 # Start from the distribution used to validate the persistence foundation.
 # Change this date deliberately, then run scripts/deps.sh update and the tests.
 ql :all 2024-10-12
+
+# Reviewed source patch is applied by scripts/deps.sh after installation.
+github zs3 xach/zs3 :ref afa0ad9f0f3d16facb07ae00a7f2271ba4a9f073

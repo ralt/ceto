@@ -1,7 +1,8 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (defpackage #:ceto/tests
   (:use #:cl #:fiveam)
-  (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams))
+  (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams)
+                    (#:http #:drakma) (#:cloud #:ceto/s3))
   (:import-from #:ceto
    #:new-id #:bytes #:octets #:crc32 #:envelope #:decode-envelope
    #:read-small-file #:replace-durable-file #:*persistence-hook*

@@ -1,2 +1,0 @@
-# Unified diffs preserve a space on blank context lines.
-zs3.patch -whitespace
