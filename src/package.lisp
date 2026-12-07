@@ -3,7 +3,8 @@
   (:use #:cl)
   (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams)
                     (#:sock #:sb-bsd-sockets))
-  (:export #:start-swank-server #:stop-swank-server #:swank-server-state
+  (:export #:upload-budget-exhausted #:start-uploader #:stop-uploader #:notify-uploader #:upload-next-batch #:uploader-state
+           #:start-swank-server #:stop-swank-server #:swank-server-state
            #:statistics-snapshot #:session-state
            #:object-store-error #:ambiguous-object-write
            #:object-read-range
@@ -27,6 +28,7 @@
 (define-condition corrupt-state (storage-error) ())
 (define-condition ownership-conflict (storage-error) ())
 (define-condition capacity-exhausted (storage-error) ())
+(define-condition upload-budget-exhausted (capacity-exhausted) ())
 
 (defun fail (class control &rest arguments)
   (error class :reason (apply #'format nil control arguments)))

@@ -93,7 +93,7 @@ IEEE CRC-32 covers the header and payload. This detects accidental corruption;
 it is not cryptographic authentication. Unknown versions/kinds, invalid lengths
 and checksum mismatches fail recovery.
 
-`src/layouts.lisp` declares the envelope and all six payload layouts using
+`src/layouts.lisp` declares the envelope and payload layouts using
 `defbinary`. Frame/file size checks happen before decoding; variable field
 lengths must fit both their explicit cap and the remaining input before array
 allocation. Decoder errors, including EOF and bad magic, become failed recovery;
@@ -109,6 +109,9 @@ Frozen original fixtures and independent layout vectors protect byte compatibili
 | 4: write | sequence (u64), byte offset (u64), data length (u32), data |
 | 5: frontier | volume ID (16), cache ID (16), journal generation (16), durable sequence (u64), durable file end (u64) |
 | 6: local owner | volume ID (16), cache ID (16), journal generation (16), owner ID (16), machine ID (16), path byte length (u32), canonical UTF-8 cache path (up to 2,048 bytes) |
+
+Kinds 7/8/9 add [upload checkpoints, immutable segments and a prepared descriptor](upload.md#format-version-1).
+They do not change journal framing or authorize reclaiming the original data.
 
 The journal generation identifies one journal file, not a distributed writer
 epoch. Sequences start at 1 and must be contiguous. Writes are 1 byte to 1 MiB
@@ -234,8 +237,9 @@ reclamation; truncating a mapped file can raise `SIGBUS`. See
 
 ## Remaining before writable volumes
 
-Distributed fencing/ownership transfer; durable cloud adapters and real-network
-ambiguous-request reconciliation; kernel NBD and Ceph integration;
-physical space reservation, reclamation and watermarks; asynchronous upload and
-safe clean detach. The journal currently grows until its budget is exhausted.
-These are prerequisites for integrating it beneath BlueStore.
+Distributed fencing/ownership transfer; live-cloud credential/provider validation;
+kernel NBD and Ceph integration; remote-backed reads, compaction, physical space
+reservation, reclamation/watermarks and safe clean detach. The journal-driven
+uploader has local emulator/crash evidence, but retains all local records and the
+dirty marker. The journal still grows until its budget is exhausted. These are
+prerequisites for integrating it beneath BlueStore.

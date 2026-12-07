@@ -104,8 +104,10 @@ Remote marker tests use memory, [S3](s3.md) and [Azure/GCS backends](cloud-adapt
 including HTTP claim/reconciliation tests against local emulators. Same-host dirty-session recovery is tested separately;
 a [native Unix-socket NBD server](nbd.md) connects READ, WRITE and FLUSH to that
 session API with bounded queues and separate admission/read workers. Distributed
-ownership, data upload/reclamation, kernel NBD and Ceph
-integration remain unfinished.
+ownership, remote-backed reads, compaction/reclamation, kernel NBD and Ceph
+integration remain unfinished. An opt-in [uploader](upload.md) now publishes
+committed journal segments through a disk-prepared descriptor and conditional
+checkpoint; it keeps the local journal and dirty marker intact.
 Existing results do not prove machine-loss safety.
 
 [Protocol details](design-notes.md) · [Validation evidence](validation.md) ·

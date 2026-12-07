@@ -21,9 +21,10 @@ The cloud adapters provide bounded object reads, conditional writes and
 version-checked ranges. Sessions can resume a matching dirty journal on the same
 host and cache path; cross-host takeover and distributed fencing are unsupported.
 A native Unix-socket NBD server connects READ, WRITE and FLUSH to this library;
-remote data storage and upload are not implemented yet. See the
+an opt-in worker uploads committed journal batches as immutable remote segments.
+Remote-backed reads, compaction and local reclamation are not implemented yet. See the
 [NBD interface](docs/nbd.md), [S3 primitives](docs/s3.md),
-[Azure/GCS adapters](docs/cloud-adapters.md),
+[Azure/GCS adapters](docs/cloud-adapters.md), [journal upload](docs/upload.md),
 [live inspection and usage estimates](docs/operations.md),
 [persistence protocol](docs/persistence.md) and [validation results](docs/validation.md).
 
@@ -122,8 +123,8 @@ docker compose up -d s3mock
 ./scripts/test-s3.sh
 ```
 
-These exercise object operations and dirty-session claims over HTTP. Journal data
-upload remains unfinished. Azure/GCS have their own
+These exercise object operations, dirty-session claims and journal upload over
+HTTP. See [the uploader documentation](docs/upload.md). Azure/GCS have their own
 [local adapter harness](docs/cloud-adapters.md#local-verification-and-dependency-choices). See [S3 operations](docs/s3.md).
 
 ## Run the development lab

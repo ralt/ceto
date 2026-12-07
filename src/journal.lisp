@@ -7,7 +7,7 @@
 (defstruct journal-record position sequence offset length)
 (defstruct (journal (:constructor %make-journal))
   cache stream id budget (used +journal-header-size+) (sequence 0)
-  (durable-sequence 0) (durable-end +journal-header-size+) failed session
+  (durable-sequence 0) (durable-end +journal-header-size+) failed session uploader
   (mutex (sb-thread:make-mutex :name "local journal")))
 
 (defun journal-identity (cache id)
@@ -207,6 +207,7 @@ Runs under the journal mutex; FUNCTION must not call back into this journal."
 (defun close-journal (j)
   "Close without promising a flush. The remote dirty marker is unchanged."
   (sb-thread:with-mutex ((journal-mutex j))
+    (when (journal-uploader j) (fail 'ownership-conflict "Stop the uploader before closing its journal"))
     (when (journal-stream j)
       (close (journal-stream j) :abort t)
       (setf (journal-stream j) nil))

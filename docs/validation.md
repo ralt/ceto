@@ -10,7 +10,7 @@ Flexi-Streams 1.0.20 and FiveAM 1.4.3.
 Persistence tests do not use containers. The main ASDF runtime preloads the
 codecs, cloud SDK and Swank/REPL extensions; FiveAM is only loaded by test systems.
 
-- **1,758 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+- **1,842 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
   version rejection, cache identity mismatch/corruption and exclusive locking.
 - Logical sector geometry persists across reopen. A 512-byte-sector journal
   flushes/replays; invalid geometry and cache/remote sector mismatches fail.
@@ -89,8 +89,8 @@ codecs, cloud SDK and Swank/REPL extensions; FiveAM is only loaded by test syste
 
 Final run fixtures:
 
-- `artifacts/persistence/B866089E1E1ECE23E720E8432116A4EF/`
-- `artifacts/crash/0ae0e48e42ef481d88e8aa8cab8d3838/report.json`
+- `artifacts/persistence/AA64551482193EBE2514777397E60259/`
+- `artifacts/crash/25d643bf88b649198ac64075cae5a10d/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash
@@ -143,7 +143,7 @@ local evaluation tools; it is not a runtime dependency of Ceto. The
   an implicit flush. Idle shutdown removed its socket; replacing the path with
   a test-created file before shutdown preserved that file.
 
-Final report: `artifacts/nbd/27332871f6dd4c80aa808472b25c2ed6/report.json`.
+Final report: `artifacts/nbd/1d00ee5a9e774225909369836adaaa8d/report.json`.
 Worker logs, expected model and cache fixtures remain beside it, along with
 previous failed runs. Temporary sockets are cleaned only by their exact test
 owner. No kernel module, host block device, filesystem mount, container or Ceph
@@ -326,6 +326,45 @@ shared key validation, usage estimates and HTTP test mechanics. Latest S3 receip
 `artifacts/s3/90abd32cd0d44875a3b1c10a1caf2ba8/report.json`.
 No live Azure/GCS account, credential discovery/refresh, remote payload recovery,
 reclamation or kernel/Ceph integration was tested.
+
+## Journal-driven uploader
+
+The final Lisp suite passed **1,842 checks**, including a seeded 500-write upload
+model (seed `20261207`). An independent newest-first interpretation of the remote
+segment chain reproduced the byte model. All original journal bytes remained
+local, with an independent eight-entry index budget. Tests also cover:
+
+- Unflushed writes remain ineligible; committed records form bounded, ordered
+  segments without an in-memory work queue.
+- Prepared identity stays fixed across later writes and interruptions at four
+  publication boundaries. A local checkpoint prevents accepting remote rollback.
+- Local/remote corruption, invalid source ranges, excessive metadata lengths and
+  incompatible batch/provider budgets fail explicitly. Verification of an older,
+  larger segment succeeds in ranges capped to a reduced provider budget.
+- A blocked upload, provider outage or transfer-admission rejection does not block
+  local WRITE/FLUSH. Notifications recover pending work without lost wakeups.
+  Session close joins its worker; raw journal close cannot release it underneath
+  active upload work.
+
+Actual HTTP uploader tests passed through all three adapters: **83 S3, 78 Azure
+and 86 GCS checks**, including lost payload and checkpoint replies. The cloud
+harness additionally passed **eight SIGKILL cases**, four each for Azure and GCS:
+prepared descriptor synced, immutable payload created, remote checkpoint published
+and local frontier synced. A new process resumed the original cache and published
+the remaining records without removing local data or clearing dirty.
+
+Receipts:
+
+- S3: `artifacts/s3/9b0b7dd060094974b04eab18ee610e7c/report.json`.
+- Azure/GCS: `artifacts/cloud/2c4ec6dd8655442d86d43ea92a00af90/`, including per-provider
+  crash cases, request records and worker logs.
+- The original **12 journal/session process-kill cases** and **14 NBD cases** also
+  passed with uploader lifecycle coordination; receipts are listed above.
+
+These are local emulator/process-crash checks. They do not prove power-loss or
+machine-loss tolerance, live-cloud credentials, hard RSS limits or performance.
+Remote-backed reads, full-chain restore, compaction, reclamation and clean detach
+remain unfinished. See [the upload protocol](upload.md).
 
 ## Live administration and operational statistics
 

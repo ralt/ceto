@@ -55,10 +55,14 @@ actual evidence.
   failed fixtures. Containers on one host do not prove machine-loss tolerance.
 - Run the harness and stress tests locally. Do not configure GitHub Actions.
 - The current lab uses sparse files directly. The Lisp persistence library has
-  a journal, coherent sector overlay, same-host dirty-session recovery and an in-memory object-store test
-  backend plus bounded S3/Azure/GCS object primitives. A native Unix-socket NBD server
-  exercises that library. Payload upload/reclamation, kernel
-  NBD/Ceph integration and distributed writer fencing remain unfinished.
+  a journal, coherent sector overlay, same-host dirty-session recovery and an
+  in-memory object-store test backend plus bounded S3/Azure/GCS object primitives.
+  A native Unix-socket NBD server exercises that library. A journal-driven
+  uploader publishes committed immutable segments with a durable
+  prepared descriptor and local/remote checkpoints. It has no in-memory upload
+  queue and does not reclaim local data or clear dirty. Remote-backed reads,
+  compaction/reclamation, kernel NBD/Ceph integration and distributed writer
+  fencing remain unfinished.
   Recovery requires a unique Linux machine ID and the original private cache path;
   never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.
 - `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;

@@ -85,3 +85,29 @@
 
 (defun decode-record (data kind type &optional (maximum 4096))
   (decode-layout type (decode-envelope data kind maximum)))
+
+;; Upload metadata is separate from the local journal and volume ownership head.
+;; Kinds 7/9 share this descriptor; kind 9 has no provider version yet.
+(bin:defbinary upload-layout (:byte-order :little-endian)
+  (volume (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
+  (cache (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
+  (generation (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
+  (owner (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
+  (first 0 :type (unsigned-byte 64)) (last 0 :type (unsigned-byte 64))
+  (start 0 :type (unsigned-byte 64)) (end 0 :type (unsigned-byte 64))
+  (previous (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (32)))
+  (digest (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (32)))
+  (size 0 :type (unsigned-byte 32)) (token-kind 0 :type (unsigned-byte 8))
+  (token-length 0 :type (unsigned-byte 32))
+  (token (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) ((checked-field-length token-length 512)))))
+
+;; Kind 8 payload: this 132-byte header followed by raw journal write frames.
+(bin:defbinary upload-segment-header (:byte-order :little-endian)
+  (volume (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
+  (cache (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
+  (generation (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
+  (owner (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (16)))
+  (first 0 :type (unsigned-byte 64)) (last 0 :type (unsigned-byte 64))
+  (start 0 :type (unsigned-byte 64)) (end 0 :type (unsigned-byte 64))
+  (previous (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0) :type (simple-array (unsigned-byte 8) (32)))
+  (length 0 :type (unsigned-byte 32)))

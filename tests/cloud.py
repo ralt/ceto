@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import selectors
 import ssl
 import subprocess
 import threading
@@ -255,6 +256,44 @@ def make_handler(context):
     return Handler
 
 
+def upload_crash_cases(context, env):
+    results = []
+    for point in ('upload-prepared', 'upload-segment-created', 'upload-head-published', 'upload-local-frontier-synced'):
+        directory = context.directory / point
+        directory.mkdir()
+        def command(mode):
+            return ['sbcl', '--noinform', '--no-sysinit', '--no-userinit', '--disable-debugger',
+                    '--script', 'tests/upload-worker.lisp', mode, str(directory) + '/', point]
+        def run(mode):
+            result = subprocess.run(command(mode), cwd=ROOT, env=env, capture_output=True, timeout=60)
+            (directory / (mode + '.log')).write_bytes(result.stdout + result.stderr)
+            assert result.returncode == 0, directory
+            return result.stdout
+        run('prepare')
+        with (directory / 'killed-stderr.log').open('wb') as log:
+            child = subprocess.Popen(command('interrupt'), cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=log)
+            try:
+                output = bytearray()
+                with selectors.DefaultSelector() as selector:
+                    selector.register(child.stdout, selectors.EVENT_READ)
+                    deadline = time.monotonic() + 60
+                    while b'READY\n' not in output:
+                        remaining = deadline - time.monotonic()
+                        assert remaining > 0 and selector.select(remaining), directory
+                        chunk = os.read(child.stdout.fileno(), 4096)
+                        assert chunk, directory
+                        output.extend(chunk)
+                (directory / 'killed-stdout.log').write_bytes(output)
+            finally:
+                child.kill()
+                child.wait(timeout=10)
+                child.stdout.close()
+            assert child.returncode == -9
+        assert b'VERIFIED' in run('verify')
+        results.append({'point': point, 'passed': True})
+    return results
+
+
 def run(provider, certificate, private_key):
     context = Context(provider)
     context.create()
@@ -286,6 +325,7 @@ def run(provider, certificate, private_key):
             assert context.counts[entry] == 1, (entry, context.counts)
         assert context.counts['PUT race'] == 8
         assert context.counts['GET held'] == 1
+        report['upload-crashes'] = upload_crash_cases(context, env)
         success = True
     finally:
         report['requests'] = dict(context.counts)

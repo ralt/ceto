@@ -122,6 +122,10 @@ unsupported capabilities or explicitly choose another metadata authority.
 An ETag is not a portable content checksum. The [SDK evaluation](storage-sdks.md)
 records ZS3 reuse, the tested local patch and remaining adapter requirements.
 
+The [first uploader](upload.md) now packs committed journal frames into immutable
+segments with a disk-prepared identity and conditional progress checkpoint. It
+retains the original journal and dirty marker.
+
 Pack small changes into immutable remote log segments. Compact them into larger
 disk chunks with immutable manifests/index pages. Publish an authoritative head
 only after all payload/index dependencies exist. A 4 MiB chunk is an example,

@@ -146,6 +146,9 @@
       (when session (ceto:close-volume-session session))
       (close-journal journal) (close-cache cache))))
 
+(test (s3-journal-uploader :fixture retained-fixtures)
+  (exercise-http-uploader (test-s3-store) #'s3-control "http-uploader"))
+
 (defun run-s3-tests ()
   (unless (uiop:getenv "CETO_S3_ENDPOINT") (error "Run ./scripts/test-s3.sh"))
   (let ((*fixtures* (pathname (uiop:getenv "CETO_S3_FIXTURES"))))

@@ -2,7 +2,7 @@
 (in-package #:ceto)
 
 (defstruct (volume-session (:constructor %make-volume-session))
-  journal owner overlay read-slots (statistics (make-statistics)) (active t)
+  journal owner overlay read-slots store uploader (statistics (make-statistics)) (active t)
   (mutex (sb-thread:make-mutex :name "volume session")))
 
 (defun local-node-id ()
@@ -76,7 +76,7 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
                              (volume-head (cache-volume cache) (cache-size cache)
                                           (cache-sector-size cache) (cache-id cache) owner))
              (boundary :dirty-marker-published)))
-          (let ((session (%make-volume-session :journal journal :owner owner
+          (let ((session (%make-volume-session :journal journal :owner owner :store store
                                                :overlay (recover-overlay journal index-entry-limit)
                                                :read-slots (sb-thread:make-semaphore :count read-concurrency))))
             (setf (journal-session journal) session)
@@ -149,14 +149,22 @@ after session close, but always uses its captured immutable backing generation."
 (defun %session-flush (session)
   (sb-thread:with-mutex ((volume-session-mutex session))
     (require-active-session session)
-    (let ((*journal-writer* session))
-      (flush-journal (volume-session-journal session)))))
+    (let* ((*journal-writer* session) (journal (volume-session-journal session))
+           (before (journal-durable-sequence journal)))
+      (prog1 (flush-journal journal)
+        (when (and (> (journal-durable-sequence journal) before) (volume-session-uploader session))
+          (notify-uploader (volume-session-uploader session)))))))
 
 (defun close-volume-session (session)
-  "Close the journal without clearing its dirty marker or implicitly flushing."
-  (sb-thread:with-mutex ((volume-session-mutex session))
-    (setf (volume-session-active session) nil)
-    (close-journal (volume-session-journal session))))
+  "Stop its uploader, then close without clearing the dirty marker or flushing."
+  (let ((uploader (sb-thread:with-mutex ((volume-session-mutex session))
+                    (setf (volume-session-active session) nil)
+                    (volume-session-uploader session))))
+    ;; Do not hold the session lock while joining network/disk work. The journal
+    ;; and cache lock remain held until the uploader has finished stopping.
+    (when uploader (stop-uploader uploader))
+    (sb-thread:with-mutex ((volume-session-mutex session))
+      (close-journal (volume-session-journal session)))))
 
 (defun set-session-limits (session &key journal-budget index-entry-limit)
   "Change independent capacity limits under the session and journal locks.
