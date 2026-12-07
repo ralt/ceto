@@ -22,12 +22,14 @@ opaque to Ceto.
 
 ## The main tradeoff: local-disk durability
 
-**Flush persists locally. Uploads happen asynchronously.** Writes enter a local
-journal; flush persists the bytes and recovery metadata before acknowledging.
-Reads resolve the newest local bytes, fetching other ranges from object storage.
-The uploader merges pending writes locally and replaces fixed disk chunks in
-object storage. Each key comes from its chunk's disk offset. See the
-[chunk-layout tradeoffs](chunks.md#why-this-layout).
+**Flushes save data to the local SSD. Uploads happen in the background.**
+
+Ceto confirms a flush once the writes are safely stored on the SSD and can be
+recovered after a restart. It combines pending changes before uploading them
+to object storage.
+
+Reads use the newest data, taking it from the local SSD when available and
+fetching the rest from object storage. See [how uploads are organized](chunks.md#why-this-layout).
 
 This keeps object-storage round trips off the normal flush path. In exchange,
 the SSD holds essential data until upload completes. It cannot be discarded
