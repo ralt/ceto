@@ -3,7 +3,8 @@
   (:use #:cl)
   (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams)
                     (#:sock #:sb-bsd-sockets))
-  (:export #:configure-clean-cache #:clean-cache-state
+  (:export #:configure-catalog-cache #:catalog-cache-state
+           #:configure-clean-cache #:clean-cache-state
            #:start-uploader #:stop-uploader #:notify-uploader #:upload-next-chunk #:uploader-state
            #:start-swank-server #:stop-swank-server #:swank-server-state
            #:statistics-snapshot #:session-state

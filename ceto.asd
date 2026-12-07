@@ -24,6 +24,7 @@
                (:file "src/s3-package")
                (:file "src/s3")
                (:file "src/chunks")
+               (:file "src/catalog-cache")
                (:file "src/clean-cache")
                (:file "src/nbd-wire")
                (:file "src/nbd")
@@ -36,7 +37,7 @@
   :serial t
   :components ((:file "tests/persistence") (:file "tests/session") (:file "tests/overlay")
                (:file "tests/layouts") (:file "tests/nbd-wire")
-               (:file "tests/object-store") (:file "tests/statistics") (:file "tests/chunks") (:file "tests/clean-cache"))
+               (:file "tests/object-store") (:file "tests/statistics") (:file "tests/chunks") (:file "tests/catalog-cache") (:file "tests/clean-cache"))
   :perform (test-op (operation component)
              (declare (ignore operation component))
              (unless (uiop:symbol-call :ceto/tests :run-tests)
