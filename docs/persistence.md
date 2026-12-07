@@ -3,7 +3,7 @@
 # Direct local block cache
 
 Ceto behaves as a local block device backed by object storage. Incoming writes
-update local cached sectors in place. A flush syncs the cache file; there is no
+update local cached sectors in place. A flush syncs the cache device; there is no
 payload journal, commit log or per-flush recovery-frontier replacement.
 
 Ceph BlueStore is the primary consumer. It handles application transaction

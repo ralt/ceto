@@ -95,8 +95,7 @@ stack; the observer never flushes sessions to make uploads progress.
 Results include TPS, per-transaction p50/p95/p99 latency, PostgreSQL block reads
 and buffer hits, Ceto request/byte counters, cache hits/misses/evictions and
 upload-drain time. Provider byte totals count successful API payloads; request
-counts are dispatched attempts rather than billing records. Cache hits include
-application reads and upload merges. SQL balance sums and history counts must agree with the
+counts are dispatched attempts rather than billing records. Cache-hit counters track application reads; upload snapshots do not add heat. SQL balance sums and history counts must agree with the
 completed transactions and survive a PostgreSQL restart.
 
 ## How to read the results

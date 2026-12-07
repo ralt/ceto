@@ -71,11 +71,26 @@ workers; it includes runtime dependencies and excludes FiveAM.
 
 ## Kernel NBD, Ceph RBD and PostgreSQL
 
-The fresh version-2 lab rerun is in progress. It uses three real BlueStore OSDs
-per mode and PostgreSQL on replicated RBD. Ceto's local caches are actual loop
-block devices backed by private sparse fixtures inside a guarded KVM guest.
-See [the lab](integration.md) and [findings](postgresql-findings.md) for the
-configuration and measurements as they are collected.
+**All four full-stack cases and all ten diagnostic cases passed** with the
+version-2 block-device engine. Each mode uses three real BlueStore OSDs and
+PostgreSQL on replicated RBD. Ceto's caches are actual loop block devices backed
+by private sparse fixtures inside a guarded KVM guest. SQL balance/history checks
+and PostgreSQL restart checks passed in both modes with durability enabled.
+
+The 22 MiB database reached 410/418 TPS cold/warm on direct Ceph and 68/81 on
+Ceto; the 157 MiB database reached 470/480 and 32/52 respectively. Primed-hot-set
+SQL reads reached 1,616 queries/sec direct and 1,359 on Ceto, including ten remote
+GETs. Warm Ceto writes improved from 102 to 256 TPS with uploads stopped, then
+returned to 97 when resumed; all write controls had zero PostgreSQL block reads.
+These are short one-host measurements, not sustained-throughput or power-loss proof.
+
+Receipts:
+
+- `artifacts/integration/ddd579540392474db4b00d2cb42db9e4/reports/report.json`
+- `artifacts/integration/ddd579540392474db4b00d2cb42db9e4/share/.diagnostics/4ebd9e5731ea4a218628835a17a154c7/reports/report.json`
+
+See [the lab](integration.md) and [findings](postgresql-findings.md) for settings,
+latency, block-read evidence, profiles and remaining costs.
 
 ## SBCL service evaluation
 
