@@ -22,9 +22,6 @@ upload; it doesn't need to hold the whole volume.
   are combined locally before upload.
 - **Choose your object store.** Adapters support Amazon S3, Azure Blob Storage
   and Google Cloud Storage, with local emulator tests for each.
-- **Inspect a running service.** Ceto is written in Common Lisp on SBCL. Connect
-  from Emacs to inspect volumes, tune limits and track requests and usage without
-  restarting the process.
 
 ## How it works
 
@@ -52,23 +49,16 @@ unfinished. Tests currently use local emulators; see the
 
 ## Try it locally
 
-On Linux with SBCL and Python 3 installed:
+Follow the [development guide](docs/development.md) to install the prerequisites,
+then run the local persistence and crash tests:
 
 ```sh
 ./scripts/deps.sh install
 ./scripts/test-lisp.sh
 ```
 
-Dependencies stay inside the project. These persistence and crash tests need no
-Docker or host block devices. To open a live Lisp environment:
-
-```sh
-./scripts/repl.sh
-```
-
-Connect Emacs with `M-x slime-connect` to `127.0.0.1:4005`. Volume attachment is
-currently configured through the Lisp API. See the [development guide](docs/development.md)
-for prerequisites, dependency updates and the other test suites.
+Dependencies stay inside the project. These tests need no Docker or host block
+devices. The development guide covers configuration and the other test suites.
 
 To try the complete storage path, follow the
 [PostgreSQL integration guide](docs/integration.md). It compares ordinary Ceph
@@ -78,7 +68,7 @@ OSD disks with Ceto-backed OSDs inside a private VM.
 
 - [Architecture and tradeoffs](docs/architecture.md)
 - [Development and local tests](docs/development.md)
-- [Live inspection and cost estimates](docs/operations.md)
+- [Operations and cost estimates](docs/operations.md)
 - [PostgreSQL integration and benchmarks](docs/integration.md)
 - [Test results and limitations](docs/validation.md)
 - [Comparison with existing projects](docs/alternatives.md)
