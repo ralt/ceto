@@ -8,40 +8,18 @@ Ceto → local journal/cache and object storage. The comparison uses a separate
 Ceph cluster with ordinary local disks, keeping database and replication settings
 matched. [Run instructions and exact configuration](integration.md) are separate.
 
-## What the first complete paths established
+## What the comparison established
 
 All three genuine BlueStore OSDs can run on Ceto's NBD devices. A real kernel RBD
 image can be formatted with ext4 and host PostgreSQL with checksums, fsync,
-synchronous commit and full-page writes enabled. The small-database run completed
-transactions, verified balance/history totals and retained them across a database
-restart. These are local integration results, not a power-loss guarantee.
+synchronous commit and full-page writes enabled. All four cases completed transactions, verified
+balance/history totals and retained them across a database restart. These are local integration results, not a power-loss guarantee.
 
 Both clusters run sequentially inside the same private KVM guest. Baseline disks
 are sparse files exposed as 4 KiB-sector loop devices. Ceto supplies three NBD
 devices with the same geometry. Each cluster has three 8 GiB OSDs, eight PGs and
 replication `size=3`, `min_size=2`. Object storage is filesystem-backed Azurite in
 the guest, not a real cloud account.
-
-## The test plumbing mattered
-
-Several failed attempts were harness issues, and are preserved:
-
-| Finding | Change |
-| --- | --- |
-| The minimal initramfs could not mount ext4 without its CRC32C dependency. | Include and load the matching kernel modules inside the guest. |
-| Debian separates `docker-cli` from `docker.io`. | Pin both in the guest package list. |
-| Debian nbd-client 3.26.1 does not request the block-size information Ceto requires. | Use libnbd to negotiate, then hand the socket directly to the kernel NBD driver. Python does no data IO. |
-| Without a Ceph manager, PG queries hung and useful readiness/statistics were missing. | Start a manager in both benchmark clusters. |
-| RBD mapped in the kernel, but its CLI waited for udev rules absent from the container. | Use `noudev` for mapping and unmapping, and verify exact image/pool identities through sysfs. |
-| ext4's `lost+found` makes the filesystem root unsuitable as an empty PGDATA directory. | Place PGDATA in a subdirectory and verify the actual data path/mount. |
-| A transient SQL connection error escaped the readiness retry. | Retry the wrapped subprocess error while waiting for PostgreSQL. |
-| pgbench clears its history table before each run by default. | Use `-n` during timed phases so cold and warm totals can be verified together. |
-| Shutting OSDs down before releasing an RBD client can leave kernel IO pending. | Stop the database, unmount and unmap its owned image while Ceph is still running. Always retain and stop the exact private VM. |
-
-None of this requires host NBD/RBD modules or mounting host block devices. VM
-markers, run IDs and exact device/image checks constrain destructive setup to
-owned fixtures. Caches remain at their original private guest path and machine
-identity; exporting logs is not cache migration or writer fencing.
 
 ## The first engine bottlenecks
 
@@ -118,11 +96,8 @@ up to 1,800 seconds for untimed initialization and records metadata-cache and
 provider byte counters. Setup time is separate from transaction timings.
 
 Receipt: `artifacts/integration/474860b494ed4e6d8a08e7569c50be35/`, with exported
-JSON, SQL logs, source hashes and the retained original VM disk. The earlier
-history-truncation failure is retained under
-`artifacts/integration/3e460980a82046398aa8e9c1df19ea7d/`. Bootstrap profiling and
-earlier plumbing failures are retained under
-`artifacts/integration/242b40849e8a4196bc51cbc15de3af6d/`.
+JSON, SQL logs, source hashes and the retained original VM disk. The bootstrap CPU profile is retained under
+`artifacts/integration/242b40849e8a4196bc51cbc15de3af6d/bootstrap-profile.txt`.
 
 ## Retest with bounded catalog caching
 
@@ -151,8 +126,6 @@ the SSD cache, despite the larger database's total size.
 The larger initialization completed with the extended untimed deadline. An
 inspection during setup found PostgreSQL building the accounts primary key and
 waiting on `DataFileRead`; it was not simply waiting for the daemon to start.
-A later profiling request correctly skipped itself because initialization had
-finished, keeping that profile out of timed phases.
 
 ### Upload amplification deserves attention
 
