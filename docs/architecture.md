@@ -51,6 +51,13 @@ We choose local-disk durability and accept recovery by the consumer after disk l
 
 ## Never silently restore a stale disk
 
+Ceph BlueStore is the primary target for performance and integrity decisions.
+It already checks application data, so trusted clean-cache hits rely on those
+consumer checks instead of rehashing a whole chunk for every small read. Ceto
+checks its own recovery metadata and verifies remote downloads and upload merges.
+Other consumers need to provide their own application-data integrity checks.
+See [the clean-cache integrity model](clean-cache.md#integrity-restart-and-bounds).
+
 The remote image can lag behind successful flushes. Reattaching it after losing
 a dirty SSD would silently roll the volume back.
 

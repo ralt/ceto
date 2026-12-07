@@ -15,8 +15,8 @@ upload; it doesn't need to hold the whole volume.
 ## Why Ceto?
 
 - **Keep your existing storage stack.** Applications see a block device and keep
-  using their usual filesystems and tools. Ceph BlueStore is the first use case,
-  preserving RBD, snapshots, clones and replication.
+  using their usual filesystems and tools. With Ceph, RBD, snapshots, clones and
+  replication stay in place.
 - **Write locally, upload in the background.** Flushing a write persists it on
   the local SSD without waiting for an object-storage round trip. Repeated writes
   are combined locally before upload.

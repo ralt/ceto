@@ -5,7 +5,7 @@ title: Ceto documentation
 
 Ceto turns object storage into Linux disks, using local SSDs for active data and
 incoming writes. Applications connect through NBD (Network Block Device) and use
-their usual storage stack. Ceph BlueStore is the first use case.
+their usual storage stack.
 
 Ceto is a development prototype. Local flushes, background uploads, bounded
 caches and cloud adapters are implemented; production deployment and clean
