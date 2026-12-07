@@ -2,8 +2,9 @@
 
 The `ceto` library can expose an already claimed volume session through a private
 Unix socket. This connects NBD requests to the real local journal and read overlay.
-The remote-head backend is still an in-memory test implementation: there is no
-object-backed volume, uploader, production launcher or Ceph integration yet.
+Sessions support memory, S3, Azure and GCS stores. The NBD harness uses memory;
+a production launcher and Ceph integration remain unfinished. The [offset-chunk path](chunks.md)
+provides upload, remote reads and local journal prefix reclamation.
 
 ## Protocol and limits
 
@@ -52,9 +53,9 @@ guarantee progress past arbitrary amounts of pipelined input. A client that stop
 reading replies can also block output. Kernel NBD saturation still needs testing.
 These are buffer/cardinality limits, not a measured hard bound on SBCL RSS or GC.
 
-There is no uploader or reclamation yet. A full journal therefore stays full
-unless an operator explicitly increases its budget. Tests exercise that wakeup;
-increasing capacity is not a substitute for implementing reclamation.
+Without an uploader, a full journal stays full until its budget is increased.
+With the [offset-chunk uploader](chunks.md), safe prefix reclamation releases
+journal/index capacity and automatically wakes attached NBD admission workers.
 
 ## REPL operations
 
@@ -71,7 +72,7 @@ inode still match the path created by this server.
   changes limits under the session/journal locks. Omitted limits stay unchanged;
   validation completes before either changes. Limits cannot shrink below usage.
 - `(ceto:notify-nbd-capacity server)` wakes admission after a synchronized policy
-  change, and later will serve uploader/reclamation notifications. A generation
+  change; the chunk uploader also calls it after reclamation. A generation
   counter prevents a notification during a failed admission attempt being lost.
 - `(ceto:stop-nbd-server server)` interrupts socket I/O, wakes capacity/queue waiters,
   and joins the workers. It retains the session, accepted writes and dirty marker;

@@ -38,6 +38,10 @@ actual evidence.
   recovery belong to the consumer, initially Ceph.
 - Losing a dirty cache must fail attachment, never silently roll the OSD back
   to an older remote disk image. Design dirty identity/ownership before the data path.
+- Store remote payloads as fixed chunks keyed by disk offset. Compact pending
+  writes locally before conditional replacement; do not upload journal segments.
+  Bound upload concurrency and prepared jobs. Prefer aging LFU with probation
+  for the clean SSD payload cache; never evict unpublished dirty data.
 - Protect disk formats and acknowledged writes before optimizing throughput.
 - Bound dirty data and verify crash recovery; never hide corruption as zeros.
 - Do not use in-memory upload queues. Derive pending uploads from the durable
@@ -57,12 +61,12 @@ actual evidence.
 - The current lab uses sparse files directly. The Lisp persistence library has
   a journal, coherent sector overlay, same-host dirty-session recovery and an
   in-memory object-store test backend plus bounded S3/Azure/GCS object primitives.
-  A native Unix-socket NBD server exercises that library. A journal-driven
-  uploader publishes committed immutable segments with a durable
-  prepared descriptor and local/remote checkpoints. It has no in-memory upload
-  queue and does not reclaim local data or clear dirty. Remote-backed reads,
-  compaction/reclamation, kernel NBD/Ceph integration and distributed writer
-  fencing remain unfinished.
+  A native Unix-socket NBD server exercises that library. An offset-based
+  chunk uploader merges durable writes locally and conditionally replaces
+  offset-based objects with bounded concurrency and disk-prepared jobs. The
+  journal-segment uploader was removed. See docs/chunks.md for the protocol and
+  current limits. Clean detach, a persistent clean LFU payload cache, kernel
+  NBD/Ceph integration and distributed fencing remain unfinished.
   Recovery requires a unique Linux machine ID and the original private cache path;
   never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.
 - `scripts/lab.sh down` preserves lab state. Never remove unrelated resources;

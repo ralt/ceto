@@ -152,8 +152,8 @@
       (when session (ceto:close-volume-session session))
       (close-journal journal) (close-cache cache))))
 
-(test (cloud-journal-uploader :fixture retained-fixtures)
-  (exercise-http-uploader (test-cloud-store) #'cloud-control "http-uploader"))
+(test (cloud-primitives-offset-chunks :fixture retained-fixtures)
+  (exercise-http-chunks (test-cloud-store) #'cloud-control))
 
 (defun run-cloud-tests ()
   (let ((*fixtures* (pathname (uiop:getenv "CETO_CLOUD_FIXTURES"))))

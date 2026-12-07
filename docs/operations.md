@@ -70,9 +70,10 @@ credentials or request histories:
 
 Session state includes journal bytes used/budget, index entries/limit, accepted
 and durable sequence numbers, unflushed bytes and failure status. These describe
-local persistence. Inspect the separate upload frontier with `(ceto:uploader-state *uploader*)`.
-The [uploader](upload.md) publishes journal segments while keeping all local data
-and the dirty marker intact. NBD state includes queued requests/bytes, peaks, capacity waiting
+local persistence; journal-used excludes the reclaimed sparse prefix, while
+journal-end is the increasing logical file offset. Inspect `(ceto:uploader-state
+*uploader*)` for configured workers, active/peak slots, completed chunk publications
+and the last error type. See [offset-based chunks](chunks.md). NBD state includes queued requests/bytes, peaks, capacity waiting
 and I/O failures. S3 state includes transfer limits and active/peak transfers.
 
 Session and cloud-store snapshots also contain `:statistics`, with `:elapsed-seconds` and

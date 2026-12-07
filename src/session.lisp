@@ -2,7 +2,12 @@
 (in-package #:ceto)
 
 (defstruct (volume-session (:constructor %make-volume-session))
-  journal owner overlay read-slots store uploader (statistics (make-statistics)) (active t)
+  journal owner overlay read-slots store chunks uploader
+  (io-mutex (sb-thread:make-mutex :name "chunk publication and read snapshots"))
+  (gate-mutex (sb-thread:make-mutex :name "chunk transfer gate"))
+  (gate-changed (sb-thread:make-waitqueue :name "chunk read/transfer gate"))
+  (remote-readers 0) (waiting-remote-readers 0) (transfers 0) (capacity-servers nil) (reclaim-waiting nil)
+  (statistics (make-statistics)) (active t)
   (mutex (sb-thread:make-mutex :name "volume session")))
 
 (defun local-node-id ()
@@ -79,6 +84,7 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
           (let ((session (%make-volume-session :journal journal :owner owner :store store
                                                :overlay (recover-overlay journal index-entry-limit)
                                                :read-slots (sb-thread:make-semaphore :count read-concurrency))))
+            (attach-chunk-backing session)
             (setf (journal-session journal) session)
             session))))))
 
@@ -125,45 +131,51 @@ An ambiguous remote update returns an error; reopen/retry reconciles the owner."
             (error e)))))))
 
 (defun %session-read (session offset length)
-  "Return a private aligned read, linearized when its overlay view is captured.
-Backing I/O happens outside the session mutex. An in-flight read may complete
-after session close, but always uses its captured immutable backing generation."
+  "Capture coherent local and backing bytes. Local reads need no provider."
   (let ((slots (volume-session-read-slots session)))
     (unless (sb-thread:try-semaphore slots)
       (fail 'capacity-exhausted "Concurrent read-buffer budget exhausted"))
     (unwind-protect
-         (multiple-value-bind (groups holes backing sector)
-             (sb-thread:with-mutex ((volume-session-mutex session))
-               (require-active-session session)
-               (validate-session-range session offset length)
-               (let ((overlay (volume-session-overlay session)))
-                 (handler-case
-                     (multiple-value-bind (groups holes) (snapshot-overlay-read overlay offset length)
-                       (values groups holes (overlay-backing overlay) (overlay-sector-size overlay)))
-                   (corrupt-state (e)
-                     (setf (journal-failed (volume-session-journal session)) t)
-                     (error e)))))
-           (complete-overlay-read (volume-session-journal session) backing offset length sector groups holes))
-      (sb-thread:signal-semaphore slots))))
+         (sb-thread:with-mutex ((volume-session-io-mutex session))
+           (labels ((capture ()
+                      (sb-thread:with-mutex ((volume-session-mutex session))
+                        (require-active-session session)
+                        (validate-session-range session offset length)
+                        (let ((overlay (volume-session-overlay session)))
+                          (handler-case
+                              (multiple-value-bind (groups holes) (snapshot-overlay-read overlay offset length)
+                                (values groups holes (overlay-backing overlay) (overlay-sector-size overlay)))
+                            (corrupt-state (e) (setf (journal-failed (volume-session-journal session)) t) (error e))))))
+                    (read-view ()
+                      (multiple-value-bind (groups holes backing sector) (capture)
+                        (complete-overlay-read (volume-session-journal session) backing offset length sector groups holes))))
+             (multiple-value-bind (groups holes backing sector) (capture)
+               (if (and holes (chunk-backing-p backing))
+                   ;; Re-capture after waiting: publication may have advanced.
+                   (call-with-chunk-remote-read session #'read-view)
+                   (complete-overlay-read (volume-session-journal session) backing offset length sector groups holes)))))
+      (sb-thread:signal-semaphore slots)
+      (let ((uploader (sb-thread:with-mutex ((volume-session-mutex session))
+                        (when (volume-session-reclaim-waiting session)
+                          (setf (volume-session-reclaim-waiting session) nil)
+                          (volume-session-uploader session)))))
+        (when uploader (notify-uploader uploader))))))
 
 (defun %session-flush (session)
   (sb-thread:with-mutex ((volume-session-mutex session))
     (require-active-session session)
-    (let* ((*journal-writer* session) (journal (volume-session-journal session))
-           (before (journal-durable-sequence journal)))
-      (prog1 (flush-journal journal)
-        (when (and (> (journal-durable-sequence journal) before) (volume-session-uploader session))
+    (let* ((*journal-writer* session) (j (volume-session-journal session)) (before (journal-durable-sequence j)))
+      (prog1 (flush-journal j)
+        (when (and (> (journal-durable-sequence j) before) (volume-session-uploader session))
           (notify-uploader (volume-session-uploader session)))))))
 
 (defun close-volume-session (session)
-  "Stop its uploader, then close without clearing the dirty marker or flushing."
+  "Close the journal without clearing its dirty marker or implicitly flushing."
   (let ((uploader (sb-thread:with-mutex ((volume-session-mutex session))
                     (setf (volume-session-active session) nil)
                     (volume-session-uploader session))))
-    ;; Do not hold the session lock while joining network/disk work. The journal
-    ;; and cache lock remain held until the uploader has finished stopping.
     (when uploader (stop-uploader uploader))
-    (sb-thread:with-mutex ((volume-session-mutex session))
+    (sb-thread:with-mutex ((volume-session-io-mutex session))
       (close-journal (volume-session-journal session)))))
 
 (defun set-session-limits (session &key journal-budget index-entry-limit)
@@ -175,7 +187,7 @@ changing policy; increasing disk capacity never increases the RAM index limit."
     (let ((journal (volume-session-journal session)) (overlay (volume-session-overlay session)))
       (sb-thread:with-mutex ((journal-mutex journal))
         (when (and journal-budget
-                   (not (typep journal-budget `(integer ,(journal-used journal) 18446744073709551615))))
+                   (not (typep journal-budget `(integer ,(journal-occupied journal) 18446744073709551615))))
           (fail 'capacity-exhausted "Journal limit is below occupied space or invalid"))
         (when (and index-entry-limit
                    (not (and (integerp index-entry-limit)
@@ -207,7 +219,8 @@ changing policy; increasing disk capacity never increases the RAM index limit."
     (let ((journal (volume-session-journal session)) (overlay (volume-session-overlay session)))
       (sb-thread:with-mutex ((journal-mutex journal))
         (list :active (volume-session-active session) :failed (journal-failed journal)
-              :journal-used (journal-used journal) :journal-budget (journal-budget journal)
+              :journal-used (journal-occupied journal)
+              :journal-end (journal-used journal) :reclaimed-sequence (journal-base-sequence journal) :journal-budget (journal-budget journal)
               :unflushed-bytes (- (journal-used journal) (journal-durable-end journal))
               :sequence (journal-sequence journal) :durable-sequence (journal-durable-sequence journal)
               :index-entries (hash-table-count (overlay-sectors overlay))

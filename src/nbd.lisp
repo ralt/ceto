@@ -235,6 +235,8 @@ ownership transfer, remote drain, implicit flush, TCP or kernel attachment."
             (sock:socket-listen socket 1)
             (setf (nbd-server-thread server)
                   (sb-thread:make-thread (lambda () (nbd-accept-loop server)) :name "NBD listener"))
+            (sb-thread:with-mutex ((volume-session-mutex session))
+              (push server (volume-session-capacity-servers session)))
             server)
         (error (e)
           (ignore-errors (sock:socket-close socket))
@@ -251,6 +253,9 @@ ownership transfer, remote drain, implicit flush, TCP or kernel attachment."
     (sb-thread:join-thread (nbd-server-thread server))
     (ignore-errors (sock:socket-close (nbd-server-socket server)))
     (when (nbd-owned-path-p server) (sb-posix:unlink (nbd-server-path server))))
+  (let ((session (nbd-server-session server)))
+    (sb-thread:with-mutex ((volume-session-mutex session))
+      (setf (volume-session-capacity-servers session) (remove server (volume-session-capacity-servers session)))))
   server)
 
 (defun notify-nbd-capacity (server)

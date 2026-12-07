@@ -3,8 +3,8 @@
 The main `ceto` ASDF system loads both adapters and their runtime dependencies.
 They implement the same whole-object read, conditional create/replace and exact
 version-checked range operations as [S3](s3.md). They can hold the volume's dirty
-ownership marker. The [journal uploader](upload.md) uses these primitives for immutable segments
-and conditional progress checkpoints. Remote-backed volume reads remain unfinished.
+ownership marker. The [offset-chunk path](chunks.md) uses them for payload
+replacement, remote-backed reads and journal prefix reclamation.
 
 ## Azure Blob Storage
 
@@ -20,8 +20,7 @@ Provision a storage account and container, then supply an access-token callback:
 The default `:authentication :bearer` uses a Microsoft Entra access token for
 Azure Storage. Alternatively, `:authentication :shared-key` expects the callback
 to return the account's base64 shared key. The callback runs for each admitted
-request and Ceto copies its result; the callback must bound its own I/O. Credential
-discovery and token refresh belong
+request and Ceto copies its result; credential discovery and token refresh belong
 to the callback. Credentials never enter Ceto's disk formats or snapshots.
 
 The default endpoint is `https://<account>.blob.core.windows.net`. A custom

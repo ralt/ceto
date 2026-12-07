@@ -23,7 +23,7 @@
                (:file "src/gcs")
                (:file "src/s3-package")
                (:file "src/s3")
-               (:file "src/uploader")
+               (:file "src/chunks")
                (:file "src/nbd-wire")
                (:file "src/nbd")
                (:file "src/admin")))
@@ -35,7 +35,7 @@
   :serial t
   :components ((:file "tests/persistence") (:file "tests/session") (:file "tests/overlay")
                (:file "tests/layouts") (:file "tests/nbd-wire")
-               (:file "tests/object-store") (:file "tests/statistics") (:file "tests/uploader"))
+               (:file "tests/object-store") (:file "tests/statistics") (:file "tests/chunks"))
   :perform (test-op (operation component)
              (declare (ignore operation component))
              (unless (uiop:symbol-call :ceto/tests :run-tests)

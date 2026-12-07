@@ -36,6 +36,11 @@
                  (cond
                    ((equal (first words) "state")
                     (let ((*print-pretty* nil)) (format t "STATE ~S~%" (nbd-server-state server))))
+                   ((equal (first words) "publish")
+                    (let ((uploader (or (volume-session-uploader session)
+                                        (start-uploader session :chunk-size 8192 :background nil))))
+                      (upload-next-chunk uploader))
+                    (write-line "OK"))
                    ((equal (first words) "limits")
                     (set-session-limits session :journal-budget (parse-integer (second words))
                                                 :index-entry-limit (parse-integer (third words)))

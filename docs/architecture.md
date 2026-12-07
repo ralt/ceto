@@ -23,7 +23,9 @@ opaque to Ceto.
 **Flush persists locally. Uploads happen asynchronously.** Writes enter a local
 journal; flush persists the bytes and recovery metadata before acknowledging.
 Reads resolve the newest local bytes, fetching other ranges from object storage.
-The uploader batches small writes into larger remote objects.
+The uploader merges pending writes locally and replaces fixed disk chunks in
+object storage. Each key comes from its chunk's disk offset. See the
+[chunk-layout tradeoffs](chunks.md#why-this-layout).
 
 This keeps object-storage round trips off the normal flush path. In exchange,
 the SSD holds essential data until upload completes. It cannot be discarded
@@ -61,6 +63,26 @@ Missing or corrupt committed bytes must produce errors, never fabricated zeros.
 Reclaim journal records only after
 publishing their remote payloads and recovery metadata safely.
 
+## Store current disk chunks, not a write history
+
+Each remote object holds a fixed region of the disk, named by its starting
+offset. We merge repeated writes locally and upload the resulting chunk in the
+background. This avoids paying to upload every intermediate overwrite and avoids
+replaying a remote journal to find the current disk contents.
+
+The cost is replacing a whole chunk even for a small update. If the rest of that
+chunk is absent locally, Ceto must download it first. Small chunks reduce this
+extra traffic; larger chunks reduce request counts. Chunk size needs workload
+measurements rather than a presumed relationship to Ceph's sector size.
+
+A fixed worker limit bounds upload concurrency, buffers and prepared disk copies.
+Dirty data stays protected until publication is safe; clean cached chunks should
+use aging LFU with probation to resist scans. Cache policy never authorizes
+throwing away unpublished writes. The clean payload cache is still unfinished.
+
+See [the chunk design](chunks.md) for readable tradeoffs followed by persistence,
+recovery, concurrency and memory details.
+
 ## Capacity and operating costs
 
 - RAM has a separate budget. Disk capacity must not imply an equally large RAM
@@ -95,8 +117,8 @@ integration, and measuring GC latency under load. Journal formats and durability
 rules remain explicit, versioned contracts.
 
 A sparse-file Ceph lab exists. Separate SBCL/NBD and object-storage prototypes
-passed [feasibility checks](validation.md#sbcl-service-evaluation); the Ceto
-object-backed volume service is not implemented. A
+passed [feasibility checks](validation.md#sbcl-service-evaluation). A production
+service launcher remains unfinished. A
 [persistence library](persistence.md) now
 implements identity files, local locking, bounded journal append and flush/replay,
 plus a coherent local read overlay with seeded byte-model and process-kill tests.
@@ -104,10 +126,10 @@ Remote marker tests use memory, [S3](s3.md) and [Azure/GCS backends](cloud-adapt
 including HTTP claim/reconciliation tests against local emulators. Same-host dirty-session recovery is tested separately;
 a [native Unix-socket NBD server](nbd.md) connects READ, WRITE and FLUSH to that
 session API with bounded queues and separate admission/read workers. Distributed
-ownership, remote-backed reads, compaction/reclamation, kernel NBD and Ceph
-integration remain unfinished. An opt-in [uploader](upload.md) now publishes
-committed journal segments through a disk-prepared descriptor and conditional
-checkpoint; it keeps the local journal and dirty marker intact.
+ownership, clean detach, a persistent clean payload cache, kernel NBD and Ceph
+integration remain unfinished. The [offset-chunk implementation](chunks.md)
+locally merges writes, conditionally replaces chunks, serves remote reads and
+reclaims published journal prefixes.
 Existing results do not prove machine-loss safety.
 
 [Protocol details](design-notes.md) · [Validation evidence](validation.md) ·

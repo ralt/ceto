@@ -256,14 +256,14 @@ def make_handler(context):
     return Handler
 
 
-def upload_crash_cases(context, env):
+def chunk_crash_cases(context, env):
     results = []
-    for point in ('upload-prepared', 'upload-segment-created', 'upload-head-published', 'upload-local-frontier-synced'):
+    for point in ('chunk-prepared', 'chunk-object-replaced', 'chunk-catalog-synced', 'chunk-pending-removed', 'chunk-reclaimed-frontier', 'chunk-journal-punched'):
         directory = context.directory / point
         directory.mkdir()
         def command(mode):
             return ['sbcl', '--noinform', '--no-sysinit', '--no-userinit', '--disable-debugger',
-                    '--script', 'tests/upload-worker.lisp', mode, str(directory) + '/', point]
+                    '--script', 'tests/chunk-worker.lisp', mode, str(directory) + '/', point]
         def run(mode):
             result = subprocess.run(command(mode), cwd=ROOT, env=env, capture_output=True, timeout=60)
             (directory / (mode + '.log')).write_bytes(result.stdout + result.stderr)
@@ -325,7 +325,7 @@ def run(provider, certificate, private_key):
             assert context.counts[entry] == 1, (entry, context.counts)
         assert context.counts['PUT race'] == 8
         assert context.counts['GET held'] == 1
-        report['upload-crashes'] = upload_crash_cases(context, env)
+        report['chunk-crashes'] = chunk_crash_cases(context, env)
         success = True
     finally:
         report['requests'] = dict(context.counts)

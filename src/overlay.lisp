@@ -39,6 +39,7 @@ transport failures must signal. Internal until remote generation binding exists.
 (defun recover-overlay (journal entry-limit)
   "Caller holds journal lock. Stream payloads; retain only bounded metadata."
   (let ((overlay (make-overlay (cache-sector-size (journal-cache journal)) entry-limit)))
+    (setf (overlay-sequence overlay) (journal-base-sequence journal))
     (handler-case
         (progn
           (scan-journal journal

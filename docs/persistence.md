@@ -1,7 +1,8 @@
 # Persistence foundation
 
 The `ceto` ASDF system is a Common Lisp library on Linux/SBCL. It includes a
-[native Unix-socket NBD server](nbd.md), but no object-backed volume service.
+[native Unix-socket NBD server](nbd.md) and [chunk-backed sessions](chunks.md).
+A production launcher and Ceph integration remain unfinished.
 Run `./scripts/test-lisp.sh` locally; load `ceto.asd` through ASDF
 for REPL inspection. NBD requests exercise the session API in userspace; Ceph
 writes do not reach this library yet.
@@ -42,8 +43,9 @@ The provider-neutral object interface currently provides:
 The in-memory test backend copies buffers and protects conditional operations
 with a mutex. The [S3 backend](s3.md) uses native conditional requests and bounded
 version-checked ranges; local HTTP tests exercise claim ambiguity and recovery.
-No live cloud durability claim follows from those tests. Remote payload mapping,
-upload and deletion/reclamation remain unfinished.
+No live cloud durability claim follows from those tests. The
+[offset-chunk path](chunks.md) uses these primitives for payload replacement,
+remote reads and local journal prefix reclamation.
 
 `create-volume` creates a clean head. `open-volume-session` takes an already-open,
 validated journal and returns an inspectable session only after ownership is
@@ -93,7 +95,7 @@ IEEE CRC-32 covers the header and payload. This detects accidental corruption;
 it is not cryptographic authentication. Unknown versions/kinds, invalid lengths
 and checksum mismatches fail recovery.
 
-`src/layouts.lisp` declares the envelope and payload layouts using
+`src/layouts.lisp` declares the envelope and all six payload layouts using
 `defbinary`. Frame/file size checks happen before decoding; variable field
 lengths must fit both their explicit cap and the remaining input before array
 allocation. Decoder errors, including EOF and bad magic, become failed recovery;
@@ -110,8 +112,8 @@ Frozen original fixtures and independent layout vectors protect byte compatibili
 | 5: frontier | volume ID (16), cache ID (16), journal generation (16), durable sequence (u64), durable file end (u64) |
 | 6: local owner | volume ID (16), cache ID (16), journal generation (16), owner ID (16), machine ID (16), path byte length (u32), canonical UTF-8 cache path (up to 2,048 bytes) |
 
-Kinds 7/8/9 add [upload checkpoints, immutable segments and a prepared descriptor](upload.md#format-version-1).
-They do not change journal framing or authorize reclaiming the original data.
+Kinds 10 through 14 support [offset chunks and reclaimed prefixes](chunks.md).
+Kinds 7/8/9 are retired and must not be reused.
 
 The journal generation identifies one journal file, not a distributed writer
 epoch. Sequences start at 1 and must be contiguous. Writes are 1 byte to 1 MiB
@@ -149,8 +151,9 @@ caller's responsibility.
 Append reserves the entire frame cost under the journal mutex: data plus 40
 bytes, including repeated overwrites. The configured budget includes the 80-byte
 journal header. A write that does not fit fails with `capacity-exhausted` before
-appending; accepted writes can still enter flush. There is no reclamation,
-waiting admission queue or high/low watermark controller yet.
+appending; accepted writes can still enter flush. The chunk uploader can reclaim
+a published prefix; NBD admission waits and wakes when that capacity is released.
+High/low watermarks and physical space reservation remain unfinished.
 
 Flush holds the same mutex and performs:
 
@@ -166,7 +169,7 @@ outside the journal budget. Logical accounting does not preallocate disk blocks
 or guarantee flush under physical ENOSPC; real space reservation is unfinished.
 
 Recovery requires the identity, journal header and frontier to agree. It first
-validates every frame up to the durable boundary, including sequence, range,
+validates every unreclaimed frame up to the durable boundary, including sequence, range,
 checksum and final byte position. Only then may replay callbacks apply bytes.
 A missing frontier, truncated committed prefix or corrupt committed record fails
 open. There is no fallback to an older frontier and no corrupt-record skipping.
@@ -196,7 +199,7 @@ session mutex it captures references and contiguous backing gaps, then releases
 the mutex before I/O. It reads and CRC-checks one journal record at a time, copying
 only requested sectors into a private response buffer. Each referenced record is
 read once per request. A concurrent overwrite cannot change this captured view;
-old records are not reclaimed yet. Disk errors and changed records poison the
+the read pins their journal references against reclamation. Disk errors and changed records poison the
 journal rather than being masked by RAM copies. Backing I/O does not hold up local
 writes/flushes. Close may cause an in-flight local read to fail.
 
@@ -206,11 +209,14 @@ short, malformed or failed reads are errors, never implicit holes. Fully covered
 local reads need no backing request. Invalid local cache payloads fail the read
 and poison the journal instead of leaving zero-filled bytes in the response.
 
-Current head records have no published remote data, so sessions use an explicitly
-empty backing generation. Synthetic backing implementations exercise mixed
-local/base reads and failures in tests. Production backing adapters cannot be
-plugged into session attachment yet: they first need published immutable mapping
-and generation identities bound to the authoritative head.
+Sessions without a chunk catalog use an explicitly empty backing. Once the
+[offset-chunk uploader](chunks.md) is enabled, attachment validates the persisted
+catalog and binds remote reads to its checksums and provider versions. The catalog
+is local, streamed metadata; it is required once journal data has been reclaimed.
+It does not authorize clean recovery onto a new cache. Publication is excluded
+while a remote read uses its captured overlay; local journal reads pin records
+against prefix reclamation. Missing committed chunks fail instead of becoming
+holes.
 
 RAM budgets are independent of disk capacity. `open-volume-session` defaults to
 `:index-entry-limit 65536` and `:read-concurrency 4`. A write needing more index
@@ -225,8 +231,9 @@ The index contains metadata only. Each admitted read has a response of at most
 most 1 MiB payload). Recovery buffers one frame at a time, regardless of log size.
 SBCL heap overhead/GC and the kernel page cache need measurement separately;
 these are allocation/cardinality bounds, not a measured hard RSS limit. The current
-index stalls new dirty-sector admission when full. On-disk index spill, reclaim,
-and a hot payload-cache policy remain unfinished. The [NBD layer](nbd.md) bounds
+index stalls new dirty-sector admission when full; publication and reclamation
+release covered entries. On-disk index spill and a clean payload-cache policy
+remain unfinished. The [NBD layer](nbd.md) bounds
 its pending requests separately.
 
 Buffered reads already benefit from the OS page cache. `mmap` is a possible
@@ -235,11 +242,11 @@ Evaluate it with real workload measurements and explicit mapping lifetimes befor
 reclamation; truncating a mapped file can raise `SIGBUS`. See
 [Linux mmap](https://man7.org/linux/man-pages/man2/mmap.2.html).
 
-## Remaining before writable volumes
+## Remaining before production volumes
 
 Distributed fencing/ownership transfer; live-cloud credential/provider validation;
-kernel NBD and Ceph integration; remote-backed reads, compaction, physical space
-reservation, reclamation/watermarks and safe clean detach. The journal-driven
-uploader has local emulator/crash evidence, but retains all local records and the
-dirty marker. The journal still grows until its budget is exhausted. These are
-prerequisites for integrating it beneath BlueStore.
+kernel NBD and Ceph integration; physical space reservation, watermarks, a clean
+LFU payload cache, an efficient paged disk catalog, journal rotation and safe clean
+detach. Offset-chunk upload, remote reads and sparse-prefix reclamation now have
+local test coverage; [the chunk design](chunks.md) records their limits. The dirty
+marker stays set and its original private cache remains mandatory.

@@ -7,7 +7,8 @@
 (defstruct journal-record position sequence offset length)
 (defstruct (journal (:constructor %make-journal))
   cache stream id budget (used +journal-header-size+) (sequence 0)
-  (durable-sequence 0) (durable-end +journal-header-size+) failed session uploader
+  (durable-sequence 0) (durable-end +journal-header-size+)
+  (base-sequence 0) (base-end +journal-header-size+) failed session uploader
   (mutex (sb-thread:make-mutex :name "local journal")))
 
 (defun journal-identity (cache id)
@@ -30,8 +31,8 @@
   "Stream and validate committed records with at most one frame live at a time.
 FUNCTION, if supplied, receives logical offset, payload and immutable record reference."
   (let ((s (journal-stream journal)) (end (journal-durable-end journal))
-        (sequence 0))
-    (file-position s +journal-header-size+)
+        (sequence (journal-base-sequence journal)))
+    (file-position s (journal-base-end journal))
     (loop while (< (file-position s) end) do
       (let* ((position (file-position s))
              (header (read-exact s 16))
@@ -127,7 +128,20 @@ This is a persistence component, not yet an attached writable volume."
                   (journal-durable-sequence j) (journal-sequence j)
                   (journal-used j) (frontier-layout-end f)
                   (journal-durable-end j) (journal-used j))
-            (unless (<= +journal-header-size+ (journal-used j) (file-length s) budget)
+            (let ((reclaimed (merge-pathnames "reclaimed" directory)))
+              (when (probe-file reclaimed)
+                (let ((r (decode-record (read-small-file reclaimed) 10 'frontier-layout)))
+                  (unless (and (equalp (frontier-layout-volume r) (cache-volume cache))
+                               (equalp (frontier-layout-cache r) (cache-id cache))
+                               (equalp (frontier-layout-generation r) (journal-id j))
+                               (<= 0 (frontier-layout-sequence r) (journal-durable-sequence j))
+                               (<= +journal-header-size+ (frontier-layout-end r) (journal-durable-end j))
+                               (probe-file (merge-pathnames "chunks" directory)))
+                    (fail 'corrupt-state "Invalid reclaimed frontier or missing chunk catalog"))
+                  (setf (journal-base-sequence j) (frontier-layout-sequence r)
+                        (journal-base-end j) (frontier-layout-end r)))))
+            (unless (and (<= +journal-header-size+ (journal-used j) (file-length s))
+                         (<= (journal-occupied j) budget))
               (fail 'corrupt-state "Journal/frontier length exceeds file or budget"))
             (scan-journal j)
             ;; Bytes beyond a validated frontier were never promised durable.
@@ -145,7 +159,13 @@ This is a persistence component, not yet an attached writable volume."
                (journal-stream j) (not (journal-failed j)))
     (fail 'storage-error "Journal is closed or failed; reopen for recovery")))
 
+(defun journal-occupied (j)
+  "Live journal bytes; the reclaimed sparse prefix is excluded."
+  (+ +journal-header-size+ (- (journal-used j) (journal-base-end j))))
+
 (defun require-journal-writer (j)
+  (when (and (plusp (journal-base-sequence j)) (not (journal-session j)))
+    (fail 'ownership-conflict "Attach the chunk-backed session before writing a reclaimed journal"))
   (when (and (journal-session j) (not (eq *journal-writer* (journal-session j))))
     (fail 'ownership-conflict "Use the attached session to write or flush its journal")))
 
@@ -158,7 +178,7 @@ This is a persistence component, not yet an attached writable volume."
                  (<= (+ offset (length data)) (cache-size (journal-cache j))))
       (error "Invalid write range or payload"))
     (let ((cost (+ 40 (length data))))
-      (when (> (+ (journal-used j) cost) (journal-budget j))
+      (when (> (+ (journal-occupied j) cost) (journal-budget j))
         (fail 'capacity-exhausted "Journal budget exhausted; admission must wait for reclamation"))
       (when (= (journal-sequence j) #xffffffffffffffff)
         (fail 'storage-error "Journal sequence exhausted"))
@@ -207,7 +227,7 @@ Runs under the journal mutex; FUNCTION must not call back into this journal."
 (defun close-journal (j)
   "Close without promising a flush. The remote dirty marker is unchanged."
   (sb-thread:with-mutex ((journal-mutex j))
-    (when (journal-uploader j) (fail 'ownership-conflict "Stop the uploader before closing its journal"))
+    (when (journal-uploader j) (fail 'ownership-conflict "Stop chunk upload before closing its journal"))
     (when (journal-stream j)
       (close (journal-stream j) :abort t)
       (setf (journal-stream j) nil))

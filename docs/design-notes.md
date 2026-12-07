@@ -122,28 +122,25 @@ unsupported capabilities or explicitly choose another metadata authority.
 An ETag is not a portable content checksum. The [SDK evaluation](storage-sdks.md)
 records ZS3 reuse, the tested local patch and remaining adapter requirements.
 
-The [first uploader](upload.md) now packs committed journal frames into immutable
-segments with a disk-prepared identity and conditional progress checkpoint. It
-retains the original journal and dirty marker.
+Use fixed disk chunks with keys derived from their byte offsets. Merge repeated
+writes locally, then conditionally replace the chunk's complete contents.
+The [chunk design](chunks.md) explains the cost tradeoffs before the protocol.
+Chunk geometry is persisted, independent of logical sectors and NBD request
+limits. A small write must not rebuild/upload its chunk on the FLUSH path.
 
-Pack small changes into immutable remote log segments. Compact them into larger
-disk chunks with immutable manifests/index pages. Publish an authoritative head
-only after all payload/index dependencies exist. A 4 MiB chunk is an example,
-not a format commitment; a 4 KiB write must not require rewriting a whole chunk
-on the synchronous path.
+Track accepted, locally durable and remotely published state separately. The
+journal is the durable backlog; never keep an in-memory upload queue. Fixed
+workers own bounded, disk-prepared replacements for distinct chunks. Each job
+fixes the exact outgoing bytes, checksum, captured sequence and expected provider
+version before mutation. Reconcile ambiguous outcomes before preparing a newer
+replacement of the same chunk. Do not treat LIST ordering as a commit protocol
+or assume multi-object transactions.
 
-Track accepted, locally durable and remotely published frontiers. Upload and
-compaction reconcile outstanding work from durable state. The journal is the
-durable backlog: do not put upload work or payloads into an in-memory queue.
-A worker reads one bounded batch from disk and determines subsequent work from
-the persisted publication frontier. Timed-out operations
-have ambiguous outcomes: use immutable identities and reconcile retries. Do not
-use LIST ordering as a commit protocol or assume multi-object transactions.
-
-Reclaim local journal space only after payloads AND recovery metadata through
-that boundary are durably published. Protect reader-pinned generations while
-collecting old objects. Bound dirty bytes, compaction space and remote garbage.
-If uploads stop or lag behind writes, apply backpressure before filling the SSD.
+Publish recovery metadata before reclaiming covered journal bytes. An old upload
+must never clear a newer overwrite. Bound RAM, active prepared copies, catalog
+space and dirty journal bytes independently; apply backpressure when these budgets
+are exhausted. Readers must remain coherent while stable object keys change.
+Cold reads may need to wait for publication; local reads and FLUSH must progress.
 
 ## Write backpressure
 
@@ -261,6 +258,9 @@ restart time and instance capacity saved. Separate logical from physical bytes.
 4. Provider-neutral upload, remote recovery, bounded reclamation and backpressure.
 5. Real BlueStore over NBD; stress, scrub and recovery traffic; local-cache-loss
    tests proving safe failed-disk behaviour rather than silent rollback.
+6. PostgreSQL on RBD: compare direct Ceph backing with Ceto-backed OSDs, using
+   the same durability settings and active datasets both within and beyond cache.
+   See [the database comparison requirements](stress-testing.md#database-performance-comparison-to-add).
 
 ## References
 

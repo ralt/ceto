@@ -10,7 +10,7 @@ Flexi-Streams 1.0.20 and FiveAM 1.4.3.
 Persistence tests do not use containers. The main ASDF runtime preloads the
 codecs, cloud SDK and Swank/REPL extensions; FiveAM is only loaded by test systems.
 
-- **1,842 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
+- **1,758 FiveAM checks passed**, including the IEEE CRC-32 reference vector, format
   version rejection, cache identity mismatch/corruption and exclusive locking.
 - Logical sector geometry persists across reopen. A 512-byte-sector journal
   flushes/replays; invalid geometry and cache/remote sector mismatches fail.
@@ -89,8 +89,8 @@ codecs, cloud SDK and Swank/REPL extensions; FiveAM is only loaded by test syste
 
 Final run fixtures:
 
-- `artifacts/persistence/AA64551482193EBE2514777397E60259/`
-- `artifacts/crash/25d643bf88b649198ac64075cae5a10d/report.json`
+- `artifacts/persistence/B866089E1E1ECE23E720E8432116A4EF/`
+- `artifacts/crash/0ae0e48e42ef481d88e8aa8cab8d3838/report.json`
 
 All fixtures, including intentional corruption and interrupted-flush files, are
 retained locally. This validates the standalone component and process-crash
@@ -143,7 +143,7 @@ local evaluation tools; it is not a runtime dependency of Ceto. The
   an implicit flush. Idle shutdown removed its socket; replacing the path with
   a test-created file before shutdown preserved that file.
 
-Final report: `artifacts/nbd/1d00ee5a9e774225909369836adaaa8d/report.json`.
+Final report: `artifacts/nbd/27332871f6dd4c80aa808472b25c2ed6/report.json`.
 Worker logs, expected model and cache fixtures remain beside it, along with
 previous failed runs. Temporary sockets are cleaned only by their exact test
 owner. No kernel module, host block device, filesystem mount, container or Ceph
@@ -289,9 +289,9 @@ Successful cleanup removes only keys recorded as created by that test run;
 failed fixtures are exported and retained. The main ASDF runtime loads ZS3,
 Drakma and the adapter without loading FiveAM.
 
-These are object primitives and remote ownership-marker tests. Payload upload,
-reclamation, live-cloud behaviour and kernel NBD/Ceph
-integration are still unverified or unfinished.
+These initial results cover object primitives and remote ownership markers.
+See the offset-chunk results below for subsequent upload/reclamation evidence.
+Live-cloud behaviour and kernel NBD/Ceph integration remain unverified.
 
 ## Azure and GCS adapters
 
@@ -324,47 +324,57 @@ returned generation; a separate 412 fixture checks conflict mapping.
 The 1,758-check Lisp suite and 75-check S3 HTTP suite also passed after extracting
 shared key validation, usage estimates and HTTP test mechanics. Latest S3 receipt:
 `artifacts/s3/90abd32cd0d44875a3b1c10a1caf2ba8/report.json`.
-No live Azure/GCS account, credential discovery/refresh, remote payload recovery,
-reclamation or kernel/Ceph integration was tested.
+That run did not test live Azure/GCS accounts, credential discovery/refresh,
+remote payload recovery, reclamation or kernel/Ceph integration. Subsequent
+offset-chunk evidence follows.
 
-## Journal-driven uploader
+## Offset-based chunk publication and reads
 
-The final Lisp suite passed **1,842 checks**, including a seeded 500-write upload
-model (seed `20261207`). An independent newest-first interpretation of the remote
-segment chain reproduced the byte model. All original journal bytes remained
-local, with an independent eight-entry index budget. Tests also cover:
+On 2026-12-07 the replacement passed **1,873 Lisp checks**, **82 S3 checks**,
+**76 Azure checks**, **84 GCS checks**, **15 NBD cases**, the original **12
+journal/session SIGKILL cases**, and **12 additional chunk-publication SIGKILL
+cases** (six each through Azure and GCS).
 
-- Unflushed writes remain ineligible; committed records form bounded, ordered
-  segments without an in-memory work queue.
-- Prepared identity stays fixed across later writes and interruptions at four
-  publication boundaries. A local checkpoint prevents accepting remote rollback.
-- Local/remote corruption, invalid source ranges, excessive metadata lengths and
-  incompatible batch/provider budgets fail explicitly. Verification of an older,
-  larger segment succeeds in ranges capped to a reduced provider budget.
-- A blocked upload, provider outage or transfer-admission rejection does not block
-  local WRITE/FLUSH. Notifications recover pending work without lost wakeups.
-  Session close joins its worker; raw journal close cannot release it underneath
-  active upload work.
+The journal-segment uploader and its tests were removed. The new checks exercise:
 
-Actual HTTP uploader tests passed through all three adapters: **83 S3, 78 Azure
-and 86 GCS checks**, including lost payload and checkpoint replies. The cloud
-harness additionally passed **eight SIGKILL cases**, four each for Azure and GCS:
-prepared descriptor synced, immutable payload created, remote checkpoint published
-and local frontier synced. A new process resumed the original cache and published
-the remaining records without removing local data or clearing dirty.
+- Repeated overwrites coalesced before upload, stable offset keys, partial chunk
+  replacement preserving untouched sectors, and remote reads after reclamation.
+- A seeded 200-write byte model across eight sectors, with regular publication,
+  reclamation and full-image comparison. No performance inference follows.
+- Two distinct chunk PUTs simultaneously blocked in the provider, with the third
+  held back by the configured two-worker limit. Local WRITE, READ and FLUSH
+  progress while those PUTs wait. A waiting cold read gets a turn before the next
+  upload group, and deferred reclamation resumes after its pins are released.
+- Lost replies reconciled without a duplicate mutation; newer unflushed writes
+  remain local. Missing/corrupt chunks, unexpected versions, damaged catalogs and
+  missing recovery metadata fail rather than returning zeros.
+- Independent catalog capacity reserved across prepared slots, initialization
+  reconciliation, partial worker-start failure cleanup and repeated journal-space
+  reuse beyond the configured live-byte budget.
+- NBD automatically resumes a WRITE blocked by a full journal after publication
+  reclaims space, then returns a coherent mix of remote and newer local bytes.
+
+Each cloud crash case kills a separate SBCL process after preparation, object
+replacement, catalog publication, prepared-job removal, reclaimed-frontier
+publication or physical hole punching. A new process opens the same private cache
+and verifies both sectors after reconciliation and reclamation.
 
 Receipts:
 
-- S3: `artifacts/s3/9b0b7dd060094974b04eab18ee610e7c/report.json`.
-- Azure/GCS: `artifacts/cloud/2c4ec6dd8655442d86d43ea92a00af90/`, including per-provider
-  crash cases, request records and worker logs.
-- The original **12 journal/session process-kill cases** and **14 NBD cases** also
-  passed with uploader lifecycle coordination; receipts are listed above.
+- Lisp: `artifacts/persistence/77D56C1882003272A00FD90C0D17C8AB/tests.log`;
+  `journal-allocation.json` records logical and allocated sparse-file bytes.
+- S3: `artifacts/s3/12c5aed8591d455681000cac6fe32b0a/report.json`.
+- Azure/GCS: `artifacts/cloud/b50e4455f72f46ab98adcef2c815c70a/`, including
+  per-provider reports, six crash fixtures, request records and worker logs.
+- NBD: `artifacts/nbd/8e26553a6bfb4a9dabc40bedf6325b57/report.json`.
+- Original crash cases: `artifacts/crash/6c72499103e44eedb3dca53456633af3/report.json`.
 
-These are local emulator/process-crash checks. They do not prove power-loss or
-machine-loss tolerance, live-cloud credentials, hard RSS limits or performance.
-Remote-backed reads, full-chain restore, compaction, reclamation and clean detach
-remain unfinished. See [the upload protocol](upload.md).
+These are local emulator/process-crash results. They do not prove power-loss or
+machine-loss tolerance, live-cloud behaviour, hard RSS limits or performance.
+Clean detach, a remotely published allocation map, clean LFU payload caching,
+large-volume catalog efficiency, kernel/Ceph integration and PostgreSQL benchmarks
+remain unfinished. See [the chunk design and tradeoffs](chunks.md) and
+[database benchmark requirements](stress-testing.md#database-performance-comparison-to-add).
 
 ## Live administration and operational statistics
 

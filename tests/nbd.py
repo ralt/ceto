@@ -259,6 +259,23 @@ def main():
     worker.stop()
     passed("full journal pauses WRITE while READ/FLUSH progress; live limit change resumes it")
 
+    worker = Worker("chunk-reclamation", 80 + 40 + 4096)
+    client = Raw(worker.path)
+    client.send(1, 1, 0, 4096, payload=first)
+    assert client.reply() == (1, 0, b"")
+    client.send(3, 2)
+    assert client.reply() == (2, 0, b"")
+    client.send(1, 3, 4096, 4096, payload=second)
+    worker.await_state(lambda state: state.get("waiting-for-capacity") == "T")
+    assert worker.command("publish") == "OK"
+    # Reclamation itself must wake admission; no limit change or manual nudge.
+    assert client.reply() == (3, 0, b"")
+    client.send(0, 4, 0, 8192)
+    assert client.reply(8192) == (4, 0, first + second)
+    client.close()
+    worker.stop()
+    passed("chunk publication reclaims a full journal, wakes WRITE admission and serves mixed remote/local reads")
+
     worker = Worker("bounds", 80)
     client = Raw(worker.path)
     for cookie in range(8):
