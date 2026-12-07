@@ -9,8 +9,8 @@ A 1 TB volume could use 50 GB of local SSD, with the rest stored in object stora
 The SSD needs enough room for the data you use frequently and writes waiting to
 upload; it doesn't need to hold the whole volume.
 
-[Documentation](https://margaine.com/ceto) · [Architecture](docs/architecture.md) ·
-[Try it locally](#try-it-locally) · [Test results](docs/validation.md)
+[Documentation](https://margaine.com/ceto/) · [Architecture](https://margaine.com/ceto/architecture.html) ·
+[Try it locally](#try-it-locally) · [Test results](https://margaine.com/ceto/validation.html)
 
 ## Why Ceto?
 
@@ -35,7 +35,7 @@ finishes, that SSD is essential. If it is lost, Ceto refuses to attach an older
 remote copy. With Ceph, replication provides the surviving copies needed to
 recover from a failed disk. Other users need their own redundancy.
 
-Read [the architecture and tradeoffs](docs/architecture.md) for the full design.
+Read [the architecture and tradeoffs](https://margaine.com/ceto/architecture.html) for the full design.
 
 ## Project status
 
@@ -45,11 +45,11 @@ runs real Ceph OSDs and PostgreSQL on RBD through Ceto.
 
 Production deployment, clean detach and attachment on another machine remain
 unfinished. Tests currently use local emulators; see the
-[validation record](docs/validation.md) for what has actually been checked.
+[validation record](https://margaine.com/ceto/validation.html) for what has actually been checked.
 
 ## Try it locally
 
-Follow the [development guide](docs/development.md) to install the prerequisites,
+Follow the [development guide](https://margaine.com/ceto/development.html) to install the prerequisites,
 then run the local persistence and crash tests:
 
 ```sh
@@ -61,17 +61,17 @@ Dependencies stay inside the project. These tests need no Docker or host block
 devices. The development guide covers configuration and the other test suites.
 
 To try the complete storage path, follow the
-[PostgreSQL integration guide](docs/integration.md). It compares ordinary Ceph
+[PostgreSQL integration guide](https://margaine.com/ceto/integration.html). It compares ordinary Ceph
 OSD disks with Ceto-backed OSDs inside a private VM.
 
 ## Documentation
 
-- [Architecture and tradeoffs](docs/architecture.md)
-- [Development and local tests](docs/development.md)
-- [Operations and cost estimates](docs/operations.md)
-- [PostgreSQL integration and benchmarks](docs/integration.md)
-- [Test results and limitations](docs/validation.md)
-- [Comparison with existing projects](docs/alternatives.md)
+- [Architecture and tradeoffs](https://margaine.com/ceto/architecture.html)
+- [Development and local tests](https://margaine.com/ceto/development.html)
+- [Operations and cost estimates](https://margaine.com/ceto/operations.html)
+- [PostgreSQL integration and benchmarks](https://margaine.com/ceto/integration.html)
+- [Test results and limitations](https://margaine.com/ceto/validation.html)
+- [Comparison with existing projects](https://margaine.com/ceto/alternatives.html)
 
 ## License
 
