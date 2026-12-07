@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export XDG_CACHE_HOME="${CETO_LISP_CACHE:-/tmp/ceto-lisp-cache}"
+exec python3 tests/cloud.py

@@ -26,6 +26,14 @@ services:
     ports:
       - "127.0.0.1:19000:5000"
 
+  gcsmock:
+    image: fsouza/fake-gcs-server:1.56.1@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef
+    command: ["-scheme", "http", "-port", "4443", "-backend", "filesystem", "-filesystem-root", "/storage"]
+    ports:
+      - "127.0.0.1:14443:4443"
+    volumes:
+      - gcs-data:/storage
+
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite:3.35.0@sha256:647c63a91102a9d8e8000aab803436e1fc85fbb285e7ce830a82ee5d6661cf37
     command: azurite-blob --blobHost 0.0.0.0 --location /data --disableTelemetry
@@ -56,3 +64,4 @@ services:
 volumes:
   ceph-data:
   azurite-data:
+  gcs-data:

@@ -4,7 +4,8 @@
 from collections import Counter
 from contextlib import closing
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
+from http_fixture import FixtureHandler
 import json
 import os
 from pathlib import Path
@@ -34,25 +35,7 @@ def moto(method, path, body=b'', headers=None):
         return reply.status, list(reply.getheaders()), reply.read()
 
 
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = 'HTTP/1.1'
-    def log_message(self, *_):
-        pass
-
-    def reply(self, status, data=b'', headers=(), declared=None):
-        self.send_response(status)
-        for name, value in headers:
-            if name.lower() not in ('content-length', 'connection', 'server', 'date', 'transfer-encoding'):
-                self.send_header(name, value)
-        self.send_header('Content-Length', str(len(data) if declared is None else declared))
-        self.send_header('Connection', 'close')
-        self.end_headers()
-        try:
-            self.wfile.write(data)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        self.close_connection = True
-
+class Handler(FixtureHandler):
     def error_reply(self, status, code, message=b'fixture'):
         self.reply(status, b'<Error><Code>' + code.encode() + b'</Code><Message>' + message + b'</Message>'
                    b'<Endpoint>127.0.0.1:19000</Endpoint></Error>')

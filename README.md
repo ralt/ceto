@@ -16,12 +16,14 @@ the surviving replicas. Ceto preserves RBD, snapshots and clones too.
 **Current state:** a Common Lisp persistence library and a real BlueStore/RBD
 baseline lab. The library implements local identities, exclusive cache locking,
 checksummed journal records, flush/replay and coherent reads of accepted writes.
-The dirty-marker interface has memory and S3 backends. The S3 adapter provides
-bounded object reads, conditional writes and version-checked ranges. Sessions can resume a matching dirty journal on the same
+The dirty-marker interface has memory, S3, Azure Blob Storage and GCS backends.
+The cloud adapters provide bounded object reads, conditional writes and
+version-checked ranges. Sessions can resume a matching dirty journal on the same
 host and cache path; cross-host takeover and distributed fencing are unsupported.
 A native Unix-socket NBD server connects READ, WRITE and FLUSH to this library;
 remote data storage and upload are not implemented yet. See the
 [NBD interface](docs/nbd.md), [S3 primitives](docs/s3.md),
+[Azure/GCS adapters](docs/cloud-adapters.md),
 [live inspection and usage estimates](docs/operations.md),
 [persistence protocol](docs/persistence.md) and [validation results](docs/validation.md).
 
@@ -66,6 +68,7 @@ they do not install or update dependencies. FiveAM is only a test dependency.
 `artifacts/.tools/`; its bundled Quicklisp client is version `2021-02-13`.
 `qlfile` selects the Quicklisp `2024-10-12` distribution, and the committed
 `qlfile.lock` freezes that complete distribution, including transitive libraries.
+YASON, used for GCS JSON metadata, comes from that same pinned distribution.
 ZS3 is pinned separately to a Git revision, with a reviewed project-local patch
 applied by `scripts/deps.sh`. The main `ceto` ASDF system preloads every runtime
 dependency for a future application image; FiveAM remains test-only.
@@ -120,7 +123,8 @@ docker compose up -d s3mock
 ```
 
 These exercise object operations and dirty-session claims over HTTP. Journal data
-upload and Azure/GCS adapters remain unfinished. See [S3 operations](docs/s3.md).
+upload remains unfinished. Azure/GCS have their own
+[local adapter harness](docs/cloud-adapters.md#local-verification-and-dependency-choices). See [S3 operations](docs/s3.md).
 
 ## Run the development lab
 

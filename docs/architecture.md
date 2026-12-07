@@ -100,11 +100,11 @@ object-backed volume service is not implemented. A
 [persistence library](persistence.md) now
 implements identity files, local locking, bounded journal append and flush/replay,
 plus a coherent local read overlay with seeded byte-model and process-kill tests.
-Remote marker tests use memory and [S3 object backends](s3.md), including real
-HTTP claim/reconciliation tests against a local emulator. Same-host dirty-session recovery is tested separately;
+Remote marker tests use memory, [S3](s3.md) and [Azure/GCS backends](cloud-adapters.md),
+including HTTP claim/reconciliation tests against local emulators. Same-host dirty-session recovery is tested separately;
 a [native Unix-socket NBD server](nbd.md) connects READ, WRITE and FLUSH to that
 session API with bounded queues and separate admission/read workers. Distributed
-ownership, Azure/GCS adapters, data upload/reclamation, kernel NBD and Ceph
+ownership, data upload/reclamation, kernel NBD and Ceph
 integration remain unfinished.
 Existing results do not prove machine-loss safety.
 

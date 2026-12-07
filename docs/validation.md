@@ -290,8 +290,42 @@ failed fixtures are exported and retained. The main ASDF runtime loads ZS3,
 Drakma and the adapter without loading FiveAM.
 
 These are object primitives and remote ownership-marker tests. Payload upload,
-reclamation, live-cloud behaviour, Azure/GCS adapters and kernel NBD/Ceph
+reclamation, live-cloud behaviour and kernel NBD/Ceph
 integration are still unverified or unfinished.
+
+## Azure and GCS adapters
+
+Command: `./scripts/test-cloud.sh`, with the existing Azurite/tools services and
+digest-pinned fake-gcs-server 1.56.1 running locally. **68 Azure and 76 GCS checks
+passed** on 2026-12-07:
+
+- Binary object/range operations, private buffers, conditional creates/replacements
+  and one successful create among eight concurrent contenders.
+- Azure Shared Key authentication is checked by Azurite; an incorrect key fails.
+  GCS bearer credentials are placeholders, not real Google authorization proof.
+- TLS rejects an untrusted certificate and a trusted certificate with the wrong
+  hostname; the explicit trusted CA succeeds for both adapters.
+- Known and chunked response bodies are bounded. Short, oversized, malformed-chunk,
+  unknown-length, compressed, redirected and timed-out responses fail explicitly.
+- Wrong versions/ranges, missing metadata, ambiguous writes and invalid GCS JSON
+  identity/generation fields fail. GCS missing-object checks verify the bucket and
+  reject missing/forbidden namespaces instead of returning absence.
+- Transfer admission rejects without dispatch, and a lost dirty-claim reply
+  reconciles through the original cache. Local WRITE/FLUSH remains usable during
+  provider outages; unsafe attachment fails.
+
+Receipt: `artifacts/cloud/df28715ef7e344778ec68401947cda48/`, with separate provider
+reports and captured targets/condition headers. Successful cleanup is restricted
+to the run's recorded keys. Earlier failures and the failed emulator read-condition
+probe remain retained; the latter demonstrated that the pinned emulator ignores
+read-generation preconditions. Ceto rejects that stale response by inspecting its
+returned generation; a separate 412 fixture checks conflict mapping.
+
+The 1,758-check Lisp suite and 75-check S3 HTTP suite also passed after extracting
+shared key validation, usage estimates and HTTP test mechanics. Latest S3 receipt:
+`artifacts/s3/90abd32cd0d44875a3b1c10a1caf2ba8/report.json`.
+No live Azure/GCS account, credential discovery/refresh, remote payload recovery,
+reclamation or kernel/Ceph integration was tested.
 
 ## Live administration and operational statistics
 

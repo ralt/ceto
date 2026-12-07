@@ -65,7 +65,7 @@ credentials or request histories:
 ```lisp
 (ceto:session-state *session*)
 (ceto:nbd-server-state *server*)
-(ceto/s3:s3-store-state *store*)
+(ceto/cloud:store-state *store*)
 ```
 
 Session state includes journal bytes used/budget, index entries/limit, accepted
@@ -74,7 +74,7 @@ local persistence. There is no upload frontier yet because payload upload is not
 implemented. NBD state includes queued requests/bytes, peaks, capacity waiting
 and I/O failures. S3 state includes transfer limits and active/peak transfers.
 
-Session and S3 snapshots also contain `:statistics`, with `:elapsed-seconds` and
+Session and cloud-store snapshots also contain `:statistics`, with `:elapsed-seconds` and
 an `:operations` association list. READ/WRITE/FLUSH are session API calls;
 GET/RANGE/PUT are object API calls. Each row reports calls, successes, failures,
 capacity rejections, ownership conflicts, ambiguous writes, successful input and
@@ -107,11 +107,11 @@ Missing rates or usage produce NIL components and a NIL total, with an explicit
     :storage-per-gb-month nil :egress-per-gb nil :currency "USD"))
 
 ;; Request estimate only until rates and external usage are supplied.
-(apply #'ceto/s3:estimate-cost *store* *storage-prices*)
+(apply #'ceto/cloud:estimate-cost *store* *storage-prices*)
 
 ;; Example of the usage input shape, not a provider price quotation:
 ;; 50 GB held for 24 hours; inventory must include any existing objects.
-(apply #'ceto/s3:estimate-cost *store*
+(apply #'ceto/cloud:estimate-cost *store*
        :storage-byte-hours (* 50 1000000000 24)
        :egress-bytes 0
        *storage-prices*)

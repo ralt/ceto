@@ -113,8 +113,9 @@ and read buffers have budgets independent of volume and journal capacity. See
 Define a common Lisp interface with Amazon S3, Azure Blob Storage and Google
 Cloud Storage adapters, plus local test backends. Required primitives include immutable create, read/range-read, opaque
 version tokens, atomic conditional publication and deletion. Native HTTP and
-crypto probes passed with Drakma and Ironclad; dependency versions and the
-production credential chain still need to be pinned and implemented. Check each
+crypto probes passed with Drakma and Ironclad. The [runtime adapters](cloud-adapters.md)
+use locked dependencies and explicit credential callbacks; production credential
+discovery/refresh integrations remain separate. Check each
 concrete provider's visibility and atomicity.
 Do not emulate compare-and-swap with HEAD followed by unconditional PUT. Reject
 unsupported capabilities or explicitly choose another metadata authority.
@@ -128,7 +129,10 @@ not a format commitment; a 4 KiB write must not require rewriting a whole chunk
 on the synchronous path.
 
 Track accepted, locally durable and remotely published frontiers. Upload and
-compaction reconcile outstanding work from durable state. Timed-out operations
+compaction reconcile outstanding work from durable state. The journal is the
+durable backlog: do not put upload work or payloads into an in-memory queue.
+A worker reads one bounded batch from disk and determines subsequent work from
+the persisted publication frontier. Timed-out operations
 have ambiguous outcomes: use immutable identities and reconcile retries. Do not
 use LIST ordering as a commit protocol or assume multi-object transactions.
 

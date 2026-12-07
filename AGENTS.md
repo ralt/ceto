@@ -10,9 +10,10 @@ actual evidence.
 - Rely on the ecosystem: look for established libraries and existing tools
   before writing supporting infrastructure ourselves. Prefer reuse when it
   fits the required behaviour; own Ceto's storage protocol and durability rules.
-- Ask the user before adding a library. Explain what it replaces, the practical
-  benefit, whether it is a runtime or development dependency, and relevant
-  transitive dependencies or operational costs. Do not add it until approved.
+- Ask the user before adding a runtime library. Explain what it replaces, the
+  practical benefit and relevant transitive dependencies or operational costs.
+  Do not add it until approved. Test-only dependencies may be added without
+  asking; prefer established tools and pin their versions.
 - Approved Lisp libraries: Ironclad and lisp-binary at runtime, FiveAM for tests,
   loaded through Quicklisp. Use lisp-binary's Flexi-Streams dependency for bounded
   in-memory codec streams. Keep test dependencies out of runtime dependencies.
@@ -26,6 +27,9 @@ actual evidence.
 - Drakma and pinned, patched ZS3 are approved for the cloud adapters. Keep
   the SDK patch reviewed and project-local; do not modify shared caches. Target
   Amazon S3, Azure Blob Storage and Google Cloud Storage (GCS).
+- YASON is approved at runtime for GCS JSON responses. Use the existing
+  cl-base64 dependency for Azure Shared Key encoding. fake-gcs-server is approved
+  as a pinned, local test emulator.
 - Swank is approved as a runtime dependency for Emacs inspection. Keep its
   listener opt-in and bound to loopback; remote access uses SSH forwarding.
 - SBCL's bundled `sb-bsd-sockets` is approved for the native Unix-socket NBD layer.
@@ -36,6 +40,9 @@ actual evidence.
   to an older remote disk image. Design dirty identity/ownership before the data path.
 - Protect disk formats and acknowledged writes before optimizing throughput.
 - Bound dirty data and verify crash recovery; never hide corruption as zeros.
+- Do not use in-memory upload queues. Derive pending uploads from the durable
+  journal and persisted publication progress; keep only the active bounded batch
+  in memory. A restart must recover pending work from disk.
 - RAM must have its own budget, independent of logical volume size and local
   SSD/journal capacity. Never retain the whole journal/SSD payload set in RAM. Bound indexes, cached
   payloads, recovery buffers and pending requests separately; stream recovery
@@ -49,8 +56,8 @@ actual evidence.
 - Run the harness and stress tests locally. Do not configure GitHub Actions.
 - The current lab uses sparse files directly. The Lisp persistence library has
   a journal, coherent sector overlay, same-host dirty-session recovery and an in-memory object-store test
-  backend plus bounded S3 object primitives. A native Unix-socket NBD server
-  exercises that library. Azure/GCS adapters, payload upload/reclamation, kernel
+  backend plus bounded S3/Azure/GCS object primitives. A native Unix-socket NBD server
+  exercises that library. Payload upload/reclamation, kernel
   NBD/Ceph integration and distributed writer fencing remain unfinished.
   Recovery requires a unique Linux machine ID and the original private cache path;
   never treat copied caches or shared filesystems as fenced. See `docs/persistence.md`.

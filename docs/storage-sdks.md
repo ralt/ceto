@@ -76,6 +76,13 @@ Ceto remote recovery or durable provider publication is implemented by this prob
 
 ## Azure and GCS
 
+[Runtime adapters](cloud-adapters.md) now use Drakma and Ironclad, reusing
+cl-base64 for Azure authentication and approved YASON for GCS JSON metadata.
+The main ASDF runtime loads them all. Azure uses ETags; GCS uses native generation
+preconditions through its JSON API. Local emulator/fault/TLS tests are recorded
+in [validation](validation.md#azure-and-gcs-adapters). The survey below explains
+why the older full SDK candidates were not adopted.
+
 The source survey found [cl-azure](https://github.com/RobBlackwell/cl-azure), whose
 README calls it an incomplete proof of concept, and
 [KoAzBlob](https://github.com/kkazuo/koazblob), which describes very basic support.
@@ -101,8 +108,9 @@ GCS needs its own adapter semantics. Its
 [XML API generation preconditions](https://cloud.google.com/storage/docs/xml-api/reference-headers#xgoogifgenerationmatch)
 support create-if-absent with generation zero and conditional operations with an
 existing generation. Preserve that generation token rather than assuming S3's
-ETag contract applies to every provider. GCS authentication/credential refresh
-and local provider validation are still implementation work.
+ETag contract applies to every provider. The runtime now takes explicit bearer-token callbacks. Credential discovery and
+refresh remain the callback's responsibility; live-provider validation remains
+unperformed.
 
 ## Evidence and scope
 

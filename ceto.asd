@@ -1,10 +1,10 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (asdf:defsystem "ceto"
-  :description "Object-backed block volumes: local journal, native NBD and S3 primitives"
+  :description "Object-backed block volumes: local journal, native NBD and cloud object primitives"
   :version "0.1.0"
   :license "GPL-3.0-only"
   :depends-on ("sb-posix" "sb-bsd-sockets" "ironclad" "lisp-binary" "flexi-streams"
-               "zs3" "drakma" "puri" "swank/exts")
+               "zs3" "drakma" "puri" "cl-base64" "yason" "swank/exts")
   :in-order-to ((test-op (test-op "ceto/tests")))
   :serial t
   :components ((:file "src/package")
@@ -16,6 +16,11 @@
                (:file "src/overlay")
                (:file "src/statistics")
                (:file "src/session")
+               (:file "src/cloud-package")
+               (:file "src/cloud-common")
+               (:file "src/cloud-http")
+               (:file "src/azure")
+               (:file "src/gcs")
                (:file "src/s3-package")
                (:file "src/s3")
                (:file "src/nbd-wire")
@@ -44,3 +49,13 @@
              (declare (ignore operation component))
              (unless (uiop:symbol-call :ceto/tests :run-s3-tests)
                (error "S3 adapter regressions failed; fixtures retained"))))
+
+(asdf:defsystem "ceto/cloud-tests"
+  :description "Local Azure and GCS adapter regressions"
+  :license "GPL-3.0-only"
+  :depends-on ("ceto/tests")
+  :components ((:file "tests/cloud"))
+  :perform (test-op (operation component)
+             (declare (ignore operation component))
+             (unless (uiop:symbol-call :ceto/tests :run-cloud-tests)
+               (error "Cloud adapter regressions failed; fixtures retained"))))
