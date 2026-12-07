@@ -287,7 +287,13 @@ class Lab:
                 '-c', 'maintenance_work_mem=16MB', '-c', 'max_connections=16', '-c', 'autovacuum=off',
                 '-c', 'max_wal_size=64MB', '-c', 'min_wal_size=32MB', '-c', 'checkpoint_timeout=30s',
                 '-c', 'fsync=on', '-c', 'synchronous_commit=on', '-c', 'full_page_writes=on')
-        wait_for(lambda: self.sql('select 1') == '1', timeout=180)
+        # The image briefly starts a temporary initdb server. It can answer SQL
+        # before shutting down, so wait for the final PID-1 postgres process.
+        def ready():
+            self.docker('exec', self.pg, 'sh', '-c',
+                        'test "$(head -n 1 "$PGDATA/postmaster.pid" 2>/dev/null)" = 1')
+            return self.sql('select 1') == '1'
+        wait_for(ready, timeout=180)
         assert self.sql('show data_checksums') == 'on'
         for setting in ['fsync', 'synchronous_commit', 'full_page_writes']:
             assert self.sql('show ' + setting) == 'on', setting
