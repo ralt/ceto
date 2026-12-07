@@ -2,8 +2,8 @@
 ---
 # PostgreSQL findings
 
-The slowdown has several causes. Reads were spending substantial CPU copying
-payloads byte by byte; that is now fixed. Broad reads also exceed the available
+Reads that hit Ceto's SSD cache still load and verify whole chunks, making them
+more expensive than direct disk reads. Broad reads also exceed the available
 SSD cache and fetch data remotely. Warm writes remain much slower than direct
 Ceph because Ceto's current local commit path does considerably more persistence
 work than a normal disk write.
@@ -13,10 +13,7 @@ volumes. [Configuration and reproduction](integration.md) are separate.
 
 ## SQL tests that actually reach storage
 
-The original short TPC-B-style runs often stayed in PostgreSQL's buffers. They
-were useful write tests, but insufficient to assess the read path.
-
-The new diagnostic reads balances for ranges of 4,096 accounts. Ranges follow a
+The read diagnostic reads balances for ranges of 4,096 accounts. Ranges follow a
 Zipf distribution and are permuted across a million-account table, preserving
 locality without clustering every hot range at the beginning. A second case
 restricts access to eight ranges, about 5 MiB of account data, to exercise a
@@ -45,44 +42,49 @@ All ten unprofiled diagnostic cases passed, as did balance/history checks and
 database restart verification in both clusters. Fsync, synchronous commit,
 full-page writes and data checksums remained enabled.
 
-## Why reads were expensive, and what changed
+## Read performance
 
-Even a small read can require Ceto to load and verify a whole 1 MiB chunk. The
-old codec sent that payload through Flexi-Streams' generic sequence operations.
-Those methods iterate byte by byte. In the small-hotset CPU profile, about 61%
-of samples fell below the sequence-reading path. Upload profiles also showed
-substantial copying through the output-stream path.
+| Queries per second | Ceto | Direct Ceph |
+| --- | ---: | ---: |
+| Broad ranges, cold | 15.64 | 477.00 |
+| Broad ranges, warm | 27.64 | 969.01 |
+| Small hot set, SSD primed | 501.97 | 1,671.21 |
 
-The codec now lets lisp-binary handle the fixed headers and uses bounded array
-operations for the final payload. Decoding works directly inside the validated
-frame, avoiding another full-payload intermediate copy. Flexi-Streams remains
-in use for metadata; its library sources were not patched. Checksums, allocation
-bounds, disk-format bytes and persistence barriers are unchanged.
+These are short shared-host diagnostics on resumed fixtures, not a statistical
+capacity study. Inputs and query counts are fixed; transaction history and heap
+versions evolve between runs.
 
-A component check encoding and decoding fifty 1 MiB records fell from about
-2.45 seconds to 0.41 seconds. Total allocation across those iterations fell from
-about 480 MB to 168 MB; this is allocation traffic, not peak resident memory.
+## Why SSD-cache hits still cost more
 
-The real SQL read cases also improved:
+The small-hotset result is about **3.3 times slower than direct Ceph**. Priming
+the SSD avoids most object requests, but Ceto's current cache-hit path still:
 
-| Queries per second | Old Ceto | Updated Ceto | Direct Ceph reference |
-| --- | ---: | ---: | ---: |
-| Broad ranges, cold | 5.98 | 15.64 | 477.00 |
-| Broad ranges, warm | 11.06 | 27.64 | 969.01 |
-| Small hot set, SSD primed | 183.84 | 501.97 | 1,671.21 |
+1. Opens the cached file and reads the whole 1 MiB chunk.
+2. Checks its SHA-256 digest and the record's CRC, then validates its identity.
+3. Copies out the requested range and returns it through NBD.
 
-The direct column comes from the final control run. Inputs and query counts were
-fixed, and the broad Ceto cases recorded identical PostgreSQL block-read counts
-before and after the change. These are short shared-host diagnostics on resumed
-fixtures, not a statistical capacity study; transaction history and heap versions
-also evolve between runs.
+A 4 KiB request can therefore require reading and checking 256 times as much
+payload. Repeated reads repeat this work, even if the cached file is already in
+the OS page cache. The implementation uses bounded bulk copies, but its unit of
+verification remains the whole chunk.
+
+In a separate CPU-profile pass over the small hot set, **about 92% of Ceto's
+sampled CPU time was spent in SHA-256 and CRC routines**. Only about 2% fell in
+the file-reading path. This makes repeated whole-chunk verification the leading
+measured CPU bottleneck. Those percentages describe Ceto CPU samples, not a
+breakdown of end-to-end SQL latency; they do not prove that removing this cost
+would eliminate the entire throughput gap.
 
 The small-hotset test pauses uploads and clears the guest OS page cache after
-priming the SSD. It still recorded one object GET and no PUTs in each compared
-run, so it is mostly local rather than a perfectly network-free read test.
-Remaining CPU includes SHA-256/CRC verification of whole chunks for smaller
-requests. Avoiding that repeated whole-chunk work safely is a further read-path
-optimization.
+priming the SSD. It recorded one object GET and no PUTs, so it is mostly local
+rather than a perfectly network-free read test. Extra NBD scheduling and copies
+also remain, but the profile does not identify them as the main CPU cost.
+
+The next read optimization should let small reads verify only the data they
+need, for example through checksums for smaller cache regions. A separately
+budgeted RAM cache of already verified bytes is another option for repeated
+reads. Neither is implemented yet; any change must preserve corruption
+detection and keep RAM independent of SSD and volume capacity.
 
 ## Why warm writes are still slow
 
@@ -97,9 +99,7 @@ case also recorded zero object GETs and PUTs.
 | Ceto, uploads stopped | 59.59 |
 | Ceto, uploads running again | 46.60 |
 
-Stopping uploads helps, but does not remove most of the gap. An earlier
-upload-on/off experiment mixed colder and warmer database buffers; its much
-larger apparent gain was not a clean measure of uploader overhead.
+Stopping uploads helps, but does not remove most of the gap.
 
 Ceto currently turns every flush into:
 
@@ -124,9 +124,8 @@ The journal path was about 6.8 times slower **without NBD, Ceph or object
 storage**. It includes framing, append/allocation and recovery-metadata work as
 well as the extra barriers. This supports local persistence work as a major
 remaining bottleneck; it does not assign an exact percentage to each operation.
-The copy fix improved reads, but did not solve this write cost. The earlier
-component run measured 0.30 ms versus 2.28 ms; the repeat above also syncs the
-regular file's initial directory entry before timing its overwrites.
+The regular file's initial directory entry is synced before timing its
+overwrites.
 
 The next write-performance task is reducing per-flush persistence work while
 preserving the explicit recovery frontier and acknowledged-write guarantees.
@@ -136,12 +135,11 @@ design and fault validation, rather than a benchmark-only shortcut.
 ## Upload traffic and cache pressure
 
 The broader warm read case recorded 111 SSD-cache misses and 111 evictions in
-the final run. That establishes pressure on the shared payload cache, unlike
-the original short transaction runs, which recorded no timed evictions. Cache
+the final run. That establishes pressure on the shared payload cache. Cache
 counters include upload-merge reads too; they do not measure application working
 set size directly.
 
-The earlier transaction runs also exposed substantial write amplification:
+The ten-second transaction workload also exposed substantial write amplification:
 roughly ten-second phases uploaded about 213–229 MiB while accepted NBD write
 payloads across all three OSDs totaled about 4.7–14.7 MiB. The uploader replaces
 whole 1 MiB chunks after small durable changes and reads the current remote
@@ -199,11 +197,10 @@ The first matched database comparison is retained under
 `artifacts/integration/0d99cd8d8cfb4f6e85bdd0651060bb49/`. The diagnostics are under
 its `share/.diagnostics/` directory:
 
-- Before the copy fix: `7f91d269812a4ede835e9697aa0aa964/reports/report.json`.
-- Final updated run: `bdc1f3d4188b4172a9f68937548be964/reports/report.json`.
+- SQL diagnostic: `bdc1f3d4188b4172a9f68937548be964/reports/report.json`.
 - Local component repeat: `f6d7867d324b4a4d94390ceb362d70f1/reports/report.json`.
 
-All three reports have `passed: true`. The SQL reports retain latency logs, IO/cache/provider
+Both reports have `passed: true`. The SQL report retains latency logs, IO/cache/provider
 snapshots, integrity checks and CPU profiles. Source hashes and the selected
 runtime revision are recorded alongside each run. Original fixtures are retained
 on the stopped private VM. The older journal-scan and metadata-cache work is
