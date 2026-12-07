@@ -119,3 +119,50 @@ is outside the data path. Debian nbd-client 3.26.1 does not request the block-si
 information Ceto requires. RBD mapping uses
 [`noudev`](https://docs.ceph.com/en/latest/man/8/rbd/) because the guest's Ceph
 container does not run the host udev rules.
+
+## Diagnose read and local-commit costs
+
+After a successful `--scales 1 10` run, reuse its original private VM and large
+PostgreSQL datasets without repeating database initialization:
+
+```sh
+./scripts/diagnose-postgresql.sh artifacts/integration/<run-id>
+```
+
+The VM must be stopped first. The runner resumes its original disk, machine
+identity and cache paths. It refuses to recreate missing resumed volume state.
+It snapshots current source into a new hidden directory, preserves every result
+and stops the VM afterward. No cache is copied to another machine or path.
+
+The diagnostic runs 200 seeded SQL queries/transactions per case. Read cases
+aggregate 4,096-account ranges with Zipf locality. PostgreSQL uses 4 MiB shared
+buffers, and measured reads must leave those buffers, reach kernel RBD and, for
+Ceto, reach the NBD session API. A smaller eight-range hot set is primed on SSD;
+its object request counts are reported rather than assumed to be zero.
+
+Warm transaction controls compare uploads running, stopped and running again.
+The stopped interval is bounded to 200 transactions with the existing journal
+budget enforced. Uploads resume and drain afterward. Balance/history checks and
+database restart verification remain required. Separate CPU-profile passes and
+a local-only file/journal component test explain costs without mixing profiler
+TPS into the headline measurements. PostgreSQL IO timing and kernel block
+counters distinguish buffer misses from requests that reached storage.
+
+To repeat only the local file/journal measurement while leaving the storage
+services stopped:
+
+```sh
+./scripts/diagnose-postgresql.sh artifacts/integration/<run-id> --component-only
+```
+
+To compare the same diagnostic controls with an earlier compatible runtime:
+
+```sh
+./scripts/diagnose-postgresql.sh artifacts/integration/<run-id> --runtime-ref c44cec5
+```
+
+Only `src/` comes from that existing commit; the diagnostic controls remain the
+same. The source hashes and selected revision are recorded. The current format
+must be compatible with the fixture. The retained databases receive additional
+transactions, so repeated runs are diagnostics rather than bit-identical replay.
+See [the findings](postgresql-findings.md) for results and remaining bottlenecks.

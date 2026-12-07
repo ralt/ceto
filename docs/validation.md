@@ -491,6 +491,55 @@ recovery or a working set larger than cache. Timed SSD-cache evictions were zero
 total database size alone does not establish cache pressure. See the
 [reproduction guide](integration.md) and [broader benchmark requirements](stress-testing.md#database-performance-comparison).
 
+## PostgreSQL block reads and codec-copy correction
+
+The follow-up diagnostic on 2026-12-07 required SQL reads to leave PostgreSQL's
+buffers and reach kernel RBD; Ceto cases also recorded NBD session reads. Both
+clusters reused their original private VM disks and cache paths. All **ten
+unprofiled cases passed**, with balance/history checks and restart verification
+in both modes. Durability settings remained enabled.
+
+The final Ceto broad-range cases recorded **12,872/12,766 PostgreSQL block
+reads**, **153.8/107.4 MiB kernel RBD reads** and positive NBD read payloads.
+The warm case recorded 111 SSD-cache evictions. A smaller hot set also reached
+RBD; it recorded one object GET, so it was mostly local rather than entirely
+network-free. Upload-paused warm writes recorded no PostgreSQL block reads or
+provider requests, isolating a substantial local persistence cost.
+
+CPU profiles exposed byte-at-a-time payload copying in generic memory-stream
+operations. Bounded array copies and decoding within validated frame slices
+improved the three SQL read cases by about 2.5–2.7 times. Checksums, format bytes
+and persistence barriers remain unchanged. **1,969 Lisp checks passed**,
+including seven new slice-bound, library-compatibility and corruption checks.
+Independent golden payload hashes remain unchanged.
+
+The same runtime passed **83 S3**, **80 Azure**, **88 GCS**, **15 NBD**, the
+original **12 journal/session SIGKILL cases** and all **12 cloud publication
+SIGKILL cases**. The extracted Swank test client also passed the live
+administration harness.
+
+Receipts:
+
+- Lisp: `artifacts/persistence/D3245C081BA6D5BC5BEA68C53A012B1E/tests.log`.
+- S3: `artifacts/s3/a50e7d9949d94b1abca009eca9e97ff3/report.json`.
+- Azure/GCS: `artifacts/cloud/012b0051e60f40f89fd1aa9c1a6aadee/`.
+- NBD: `artifacts/nbd/68b347c63dfc4f42956a9cd7c0739eae/report.json`.
+- Journal/session crashes: `artifacts/crash/035b28ece71341438a0b12808de2312d/report.json`.
+- Swank: `artifacts/admin/7d44a874ff774f568b64e1a020be8080/report.json`.
+- Codec component: `artifacts/performance/codec-copy-20261207/`.
+- SQL comparison and local-flush receipts are under the original integration
+  fixture's `share/.diagnostics/`: `7f91d269812a4ede835e9697aa0aa964/`,
+  `bdc1f3d4188b4172a9f68937548be964/` and
+  `f6d7867d324b4a4d94390ceb362d70f1/`.
+
+Warm writes remain slow: about 47 transactions/s with uploads running, 60 with
+uploads stopped, versus 647 for direct Ceph. The local component measured
+2.18 ms for a journal write/flush versus 0.32 ms for a regular-file overwrite
+and fsync; Ceto currently needs three sync calls per flush. These are short,
+shared-host diagnostic results on evolving datasets, not production capacity
+figures. See [the findings](postgresql-findings.md) for aligned comparisons,
+remaining costs and limits, and [the reproduction guide](integration.md#diagnose-read-and-local-commit-costs).
+
 ## Live administration and operational statistics
 
 `./scripts/test-admin.sh` exercises the real loopback Swank listener (SLIME 2.30)

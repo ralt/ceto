@@ -12,7 +12,7 @@ import subprocess
 import time
 import uuid
 
-SOURCE = Path('/share/.source')
+SOURCE = Path(os.environ.get('CETO_LAB_SOURCE', '/share/.source'))
 KEY = 'b2JqZWN0YmQtbGFiLXN0b3JhZ2Uta2V5LWRldmVsb3BtZW50LW9ubHk='
 
 
@@ -49,14 +49,20 @@ def wait_for(function, timeout=120):
 
 
 class Service:
-    def __init__(self, directory, namespace, catalog_bytes):
+    def __init__(self, directory, namespace, catalog_bytes, *, cache_directory=None):
         self.log = (directory / 'service.log').open('w')
-        cache = directory / 'cache'
-        cache.mkdir()
+        cache = cache_directory or directory / 'cache'
+        if cache_directory is None:
+            cache.mkdir()
+        else:
+            assert cache.is_dir(), 'Resumption needs the original private cache directory'
+            for index in range(3):
+                for name in ('identity', 'journal', 'frontier', 'chunks'):
+                    assert (cache / f'osd-{index}' / name).is_file(), 'Refuse to recreate missing resumed volume state'
         assert not Path('/run/ceto-service.pid').exists(), 'Another fixture service is still active'
         self.proc = subprocess.Popen(
             ['sbcl', '--dynamic-space-size', '3072', '--noinform', '--no-sysinit', '--no-userinit', '--disable-debugger',
-             '--script', 'scripts/integration/ceto-service.lisp'], cwd=SOURCE,
+             '--script', str(SOURCE / 'scripts/integration/ceto-service.lisp')], cwd=SOURCE,
             env={**os.environ, 'CETO_LAB_STATE': str(cache) + '/', 'CETO_LAB_NAMESPACE': namespace,
                  'XDG_CACHE_HOME': '/var/cache/ceto-lisp', 'CETO_LAB_SWANK': '1', 'CETO_LAB_METADATA_BYTES': str(catalog_bytes)},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True, bufsize=1)
@@ -254,7 +260,7 @@ class Lab:
     def sql(self, sql):
         return self.docker('exec', self.pg, 'psql', '-X', '-U', 'postgres', '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql)
 
-    def pg_start(self, mount, label):
+    def pg_start(self, mount, label, shared_buffers_mb=16):
         if self.pg:
             self.docker('start', self.pg)
         else:
@@ -263,7 +269,7 @@ class Lab:
                 '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', '-e', 'POSTGRES_INITDB_ARGS=--data-checksums',
                 '-e', 'PGDATA=/var/lib/postgresql/data/pgdata',
                 '-v', str(mount) + ':/var/lib/postgresql/data', self.images['postgres'],
-                '-c', 'listen_addresses=127.0.0.1', '-c', 'shared_buffers=16MB', '-c', 'work_mem=1MB',
+                '-c', 'listen_addresses=127.0.0.1', '-c', 'shared_buffers=' + str(shared_buffers_mb) + 'MB', '-c', 'track_io_timing=on', '-c', 'work_mem=1MB',
                 '-c', 'maintenance_work_mem=16MB', '-c', 'max_connections=16', '-c', 'autovacuum=off',
                 '-c', 'max_wal_size=64MB', '-c', 'min_wal_size=32MB', '-c', 'checkpoint_timeout=30s',
                 '-c', 'fsync=on', '-c', 'synchronous_commit=on', '-c', 'full_page_writes=on')

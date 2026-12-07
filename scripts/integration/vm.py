@@ -30,6 +30,25 @@ def output(args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def snapshot_source(source, dependency_source=None):
+    """Curated, immutable source snapshot; exclude credentials and live data."""
+    source.mkdir(parents=True, exist_ok=True)
+    paths = set(output(['git', 'ls-files', '-z']).split('\0'))
+    for folder in ['src', 'tests', 'scripts/integration', 'docker/integration']:
+        paths.update(str(p.relative_to(ROOT)) for p in (ROOT / folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
+    for name in paths:
+        if not name or not (ROOT / name).is_file():
+            continue
+        target = source / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, target)
+    if dependency_source:
+        assert dependency_source.is_dir()
+        (source / '.qlot').symlink_to(os.path.relpath(dependency_source, source))
+    else:
+        shutil.copytree(ROOT / '.qlot', source / '.qlot', symlinks=True)
+
+
 def boot():
     if not os.access('/dev/kvm', os.R_OK | os.W_OK):
         raise RuntimeError('KVM access is required for comparable local timings')
@@ -42,17 +61,7 @@ def boot():
     share = directory / 'share'
     source = share / '.source'
     source.mkdir(parents=True)
-    # Curated source snapshot. Never expose .git, credentials, or live caches.
-    paths = set(output(['git', 'ls-files', '-z']).split('\0'))
-    for folder in ['src', 'tests', 'scripts/integration', 'docker/integration']:
-        paths.update(str(p.relative_to(ROOT)) for p in (ROOT / folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
-    for name in paths:
-        if not name or not (ROOT / name).is_file():
-            continue
-        target = source / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / name, target)
-    shutil.copytree(ROOT / '.qlot', source / '.qlot', symlinks=True)
+    snapshot_source(source)
     key = directory / 'id_ed25519'
     run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)])
     shutil.copyfile(str(key) + '.pub', share / 'id_ed25519.pub')
@@ -98,6 +107,27 @@ def boot():
     raise RuntimeError('Guest did not become ready; preserved serial log: ' + str(directory / 'serial.log'))
 
 
+def resume(directory):
+    """Boot the original private disk/path again; never copy a dirty cache."""
+    manifest = json.loads((directory / 'vm.json').read_text())
+    assert directory.resolve() == Path(manifest['directory']).resolve()
+    pid_path = directory / 'qemu.pid'
+    if pid_path.exists():
+        if (Path('/proc') / pid_path.read_text().strip()).exists():
+            raise RuntimeError('Fixture PID is still live; refuse a second boot')
+        pid_path.unlink()
+    run(manifest['command'])
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        ready = subprocess.run(ssh_command(manifest, ['test -f /run/ceto-ready']),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if ready.returncode == 0:
+            return manifest
+        time.sleep(1)
+    terminate(manifest)
+    raise RuntimeError('Original VM did not resume; inspect its serial log')
+
+
 def ssh_command(manifest, command):
     directory = Path(manifest['directory'])
     return ['ssh', '-F', '/dev/null', '-i', str(directory / 'id_ed25519'), '-p', str(manifest['ssh-port']),
@@ -128,12 +158,15 @@ def terminate(manifest):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['boot', 'ssh', 'stop'])
+    parser.add_argument('action', choices=['boot', 'resume', 'ssh', 'stop'])
     parser.add_argument('directory', nargs='?', type=Path)
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.action == 'boot':
         boot()
+        return
+    if args.action == 'resume':
+        resume(args.directory)
         return
     manifest = json.loads((args.directory / 'vm.json').read_text())
     if args.action == 'ssh':
