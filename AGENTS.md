@@ -8,8 +8,7 @@ Read `docs/architecture.md` and `README.md`. Consult
 - Optimize for Ceph BlueStore as the primary consumer. General-purpose support
   must not add unnecessary work to the Ceph data path. Keep application payload
   integrity separate from Ceto's own mapping and recovery-metadata correctness.
-- Use Common Lisp on SBCL for the native block service (ublk by default, NBD
-  reference) and provider-neutral object-storage adapters. Support live inspection
+- Use Common Lisp on SBCL for the native ublk block service and provider-neutral object-storage adapters. Support live inspection
   and operational changes.
 - Rely on the ecosystem: look for established libraries and existing tools
   before writing supporting infrastructure ourselves. Prefer reuse when it
@@ -38,7 +37,8 @@ Read `docs/architecture.md` and `README.md`. Consult
   listener opt-in and bound to loopback; remote access uses SSH forwarding.
 - Native ublk uses approved libublksrv/liburing through bundled `sb-alien`.
   Build pinned project-local native dependencies with `scripts/native-build.sh`.
-- SBCL's bundled `sb-bsd-sockets` is approved for the native Unix-socket NBD layer.
+- SBCL's bundled `sb-bsd-sockets` supplies Swank administration sockets; block IO
+  uses ublk. Do not retain a second block frontend or compatibility layer.
 - Match LOCAL-DISK durability. Flush the local cache block device; upload asynchronously.
 - Do not build a second replication system in Ceto. Redundancy and disk-loss
   recovery belong to the consumer, initially Ceph.
@@ -60,7 +60,7 @@ Read `docs/architecture.md` and `README.md`. Consult
   SSD capacity. Never retain the whole SSD payload set in RAM. Bound indexes, cached
   payloads, recovery buffers and pending requests separately; stream slot metadata
   instead of loading cache payloads into memory. Validate these bounds before
-  increasing disk capacity or adding the NBD data path.
+  increasing disk capacity or expanding the block data path.
 - Keep operational statistics bounded and inspectable from Lisp. Distinguish
   API calls, dispatched requests, successful payload bytes and externally measured
   storage/egress; cost estimates must expose missing rates or usage.

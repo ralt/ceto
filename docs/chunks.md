@@ -82,7 +82,7 @@ for selected records. Lookup and replacement still have linear costs on misses;
 a more efficient disk index is needed before scaling allocation counts far beyond
 the local lab. No logical-volume-sized map is retained in RAM.
 
-Slot mappings, dirty-sector admission, read buffers, pending NBD requests,
+Slot mappings, dirty-sector admission, read buffers, pending block requests,
 provider transfers and prepared jobs have independent bounds. See
 [cache policy](clean-cache.md), [catalog caching](catalog-cache.md) and
 [validation evidence](../notes/validation-evidence.md).

@@ -17,7 +17,7 @@ implementation constraints. [Validation](../notes/validation-evidence.md) record
 Unflushed writes may survive a crash. Ceto supplies disk semantics, not an
 application transaction manager; BlueStore handles its own transaction recovery.
 
-The logical sector size is persisted and advertised through ublk (or negotiated through the NBD reference frontend). It is separate
+The logical sector size is persisted and advertised through ublk. It is separate
 from 64 KiB local slot granularity and remote chunk size. Requests are bounded to
 1 MiB and must fit the volume and negotiated alignment. Unsupported flags and
 malformed requests fail without desynchronizing subsequent commands.

@@ -5,7 +5,7 @@ description: Use object storage for capacity and a local SSD for the data your a
 ---
 # More disk, less local storage
 
-Ceto turns object storage into Linux disks through NBD (Network Block Device).
+Ceto turns object storage into Linux disks.
 A local SSD keeps active data and incoming writes close to your applications;
 object storage holds the rest.
 

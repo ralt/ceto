@@ -3,7 +3,7 @@
 # Container lab
 
 Requires Linux, Docker Engine and Docker Compose. No host block devices,
-privileged containers or host NBD kernel module are required for this baseline.
+privileged containers or host block-device kernel modules are required for this baseline.
 Allow several GiB for downloaded images and roughly 2 GiB RAM for Ceph.
 
 ```sh
@@ -57,7 +57,7 @@ published. A manager is deliberately omitted, so `HEALTH_WARN` is expected and
 `ceph -s` PG/capacity statistics may show zero; use direct OSD/pool queries.
 
 This container-only baseline keeps Ceph and the emulators independent. For the
-complete kernel NBD → Ceto → Ceph → RBD → PostgreSQL path, use the separate
+complete kernel ublk → Ceto → Ceph → RBD → PostgreSQL path, use the separate
 [VM integration harness](integration.md). Its baseline also runs a manager and
 uses loop devices; the container lab above keeps its original sparse-file setup.
 

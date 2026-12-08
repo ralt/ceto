@@ -119,14 +119,15 @@ or remote failure modes. The three logical Ceph hosts share one physical machine
 Orderly database restart checks do not prove power-loss or machine-loss recovery.
 See [validation](../notes/validation-evidence.md) for measured runs and retained evidence.
 
-The default frontend is native ublk: a libublksrv/liburing bridge sends bounded
-requests to the Lisp engine without a socket transport. The comparison can use
-`--frontend nbd` to select the reference frontend. In that mode libnbd negotiates
-block constraints before handing the connected socket to the Linux NBD driver;
-Python is outside the data path. Both modes use the same local cache engine,
-sector size, replication and durability settings.
+The native ublk frontend uses a libublksrv/liburing bridge to send bounded
+requests to the Lisp engine without a socket transport. All tests retain the
+same cache, sector size, replication and durability settings.
 
 ## Diagnose read and local-commit costs
+
+Read phases use 200 queries; write controls default to 1,000 transactions
+(`--write-transactions`, 200–2,000). The hot-set read repeats after another guest
+OS page-cache drop so residual remote misses remain visible in the report.
 
 After a successful `--scales 1 10` run, reuse its original private VM and large
 PostgreSQL datasets without repeating database initialization:

@@ -35,7 +35,7 @@ or physical machine-loss test was performed.
 | SBCL inspection and live code changes | No | No | No |
 
 The table records the pinned reviews above, not implementations of equal
-maturity. Current Ceto uses a native NBD service and a direct block-device cache;
+maturity. Current Ceto uses native ublk and a direct block-device cache;
 [validation](../notes/validation-evidence.md) describes the tested boundaries. Ceto protects its own
 mapping metadata and delegates live payload integrity to BlueStore.
 

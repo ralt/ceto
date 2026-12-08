@@ -4,7 +4,7 @@ title: How Ceto works
 ---
 # Local speed, object-storage capacity
 
-Ceto presents a Linux block device through NBD. Applications use that disk as
+Ceto presents a Linux block device through ublk. Applications use that disk as
 usual, while Ceto divides storage between a local SSD and an object store.
 
 ```text

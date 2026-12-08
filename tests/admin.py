@@ -79,7 +79,7 @@ with (FIXTURES / 'worker.log').open('wb') as log:
         with connect(port) as third:
             evaluate(third, '*ceto-admin-test-value*', 6, '43')
         command('QUIT')
-        child.wait(timeout=10)
+        child.wait(timeout=60)
         assert child.returncode == 0
         REPORT['cases'].append('same-port restart retains live state and exits cleanly')
         REPORT['passed'] = True

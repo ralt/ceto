@@ -4,7 +4,7 @@
 
 These tests currently exercise real RBD and BlueStore on sparse files. They are
 the regression baseline for plugging ceto in later. They do not yet test
-NBD, object-backed volumes, or independent-machine loss. The separate
+ublk, object-backed volumes, or independent-machine loss. The separate
 `./scripts/test-lisp.sh` suite now exercises the local persistence library;
 see [its protocol and limits](persistence.md) and [recorded evidence](../notes/validation-evidence.md).
 
@@ -85,9 +85,9 @@ clean them before accumulating many runs. No test sweeps unrelated pool contents
 ## Integration tests to add
 
 Some cases now run against the standalone persistence library. Repeat them
-through the NBD and Ceph layers as those implementations become available.
+through the ublk and Ceph layers in the [integration lab](integration.md).
 
-- Kill the NBD process after local persistence but before its reply.
+- Kill the Ceto process after local persistence but before its reply.
 - Interrupt mapping updates or corrupt required metadata; reject unsafe recovery.
 - Restart with a surviving dirty cache; retain every successfully flushed write.
 - Delete a dirty cache while uploads are paused; refuse stale attachment and

@@ -11,14 +11,14 @@ happen in the background, and the SSD remains essential until they finish.
 ## What is checked
 
 Local tests cover persistence, bounded cache use, recovery, cloud-adapter behavior
-and the native NBD protocol. The integration lab runs PostgreSQL on replicated
+and native block frontends. The integration lab runs PostgreSQL on replicated
 Ceph RBD through real kernel block devices inside a private VM.
 
 | Area | Validation |
 | --- | --- |
 | Local persistence | Seeded byte models, repeated overwrite/reopen checks, limits and metadata corruption |
 | Crash recovery | Separate-process kills around write, flush and publication boundaries |
-| Native NBD | Protocol negotiation, geometry, byte models, backpressure and error handling |
+| Native ublk | Kernel IO, geometry, concurrent byte models, backpressure, shutdown and process-death recovery |
 | Cloud adapters | S3, Azure Blob Storage and GCS against local HTTP emulators and injected faults |
 | Ceph and PostgreSQL | Three replicated BlueStore OSDs, SQL consistency checks and database restart verification |
 

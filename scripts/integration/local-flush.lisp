@@ -35,5 +35,5 @@
           (gethash "direct-ms-per-write-flush" report) (/ direct-ms count)
           (gethash "cache-ms-per-write-flush" report) (/ cache-ms count)
           (gethash "cache-device-flushes" report) flushes
-          (gethash "scope" report) "Regular-file test devices on one guest filesystem; no NBD/Ceph/uploader")
+          (gethash "scope" report) "Regular-file test devices on one guest filesystem; no block frontend/Ceph/uploader")
     (with-open-file (stream (merge-pathnames "timing.json" root) :direction :output :if-exists :error) (yason:encode report stream))))

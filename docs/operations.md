@@ -59,14 +59,14 @@ worker logs are retained under `artifacts/admin/`.
 
 ## Inspect running objects
 
-Ceto keeps operational state in the running Lisp image. Keep the session, NBD
+Ceto keeps operational state in the running Lisp image. Keep the session, ublk
 server and store objects in your own Lisp variables; there is no global registry
 that retains closed volumes. Snapshots return fresh lists without payloads,
 credentials or request histories:
 
 ```lisp
 (ceto:session-state *session*)
-(ceto:nbd-server-state *server*)
+(ceto:ublk-server-state *server*)
 (ceto:cache-state *session*)
 (ceto:catalog-cache-state *session*)
 (ceto/cloud:store-state *store*)
@@ -77,8 +77,8 @@ limits, accepted/flushed sequences, actual device flushes and redundant flushes,
 cache counters and failure status. These describe local state, not remote stored
 bytes. Inspect `(ceto:uploader-state *uploader*)` for configured workers,
 active/peak slots, completed publications and the last error type. See
-[offset-based chunks](chunks.md). NBD state includes queued requests/bytes,
-peaks, capacity waiting and IO failures. Store state includes transfer limits
+[offset-based chunks](chunks.md). ublk state includes the device path, instance token, queue depth,
+maximum request size, foreign-buffer budget, shutdown phase and last IO error. Store state includes transfer limits
 and active/peak transfers.
 
 Session and cloud-store snapshots also contain `:statistics`, with `:elapsed-seconds` and

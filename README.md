@@ -2,8 +2,8 @@
 
 # Ceto
 
-Ceto turns object storage into Linux disks through NBD (Network Block Device),
-with local SSDs keeping active data and incoming writes close to your applications.
+Ceto turns object storage into Linux disks, with a local SSD keeping active data
+and incoming writes close to your applications.
 
 A 1 TB volume could use 50 GB of local SSD, with the rest stored in object storage.
 The SSD needs enough room for the data you use frequently and writes waiting to
@@ -23,6 +23,8 @@ upload; it doesn't need to hold the whole volume.
 - **Choose your object store.** Adapters support Amazon S3, Azure Blob Storage
   and Google Cloud Storage, with local emulator tests for each.
 
+The Linux frontend uses ublk to connect Ceto directly to the kernel block layer.
+
 ## How it works
 
 Ceto writes directly into a local SSD cache and uploads changes as fixed chunks
@@ -40,7 +42,7 @@ Read [the architecture and tradeoffs](https://margaine.com/ceto/architecture.htm
 ## Project status
 
 Ceto is a development prototype. The block-device cache, background uploader,
-cloud adapters and native NBD server are implemented. The local integration lab
+cloud adapters and native ublk frontend are implemented. The local integration lab
 runs real Ceph OSDs and PostgreSQL on RBD through Ceto.
 
 Production deployment, clean detach and attachment on another machine remain

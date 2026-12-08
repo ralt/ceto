@@ -10,7 +10,7 @@ import re
 import tarfile
 import vm
 
-parser=argparse.ArgumentParser();parser.add_argument('--fixture',type=Path);parser.add_argument('--transport',action='store_true');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--fixture',type=Path);args=parser.parse_args()
 identifier=uuid.uuid4().hex
 if args.fixture:
     directory=args.fixture.resolve()
@@ -23,7 +23,7 @@ else:
 manifest=json.loads((directory/'vm.json').read_text())
 log=directory/('ublk-check-'+identifier+'.log')
 try:
-    suites=['check-ublk.py']+(['transport-benchmark.py'] if args.transport else [])
+    suites=['check-ublk.py']
     with log.open('w') as stream:
         for suite in suites:
             child=subprocess.Popen(vm.ssh_command(manifest,['CETO_LAB_SOURCE='+source+' python3 '+source+'/scripts/integration/'+suite+' --run-id '+manifest['run-id']]),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1)
@@ -32,7 +32,7 @@ try:
             code=child.wait()
             if code:break
     output=log.read_text()
-    for kind,root in set(re.findall(r'(UBLK|TRANSPORT) RESULTS (/state/(?:ublk-check|transport)/[a-f0-9]{32})',output)):
+    for kind,root in set(re.findall(r'(UBLK) RESULTS (/state/ublk-check/[a-f0-9]{32})',output)):
         destination=directory/(kind.lower()+'-reports-'+identifier)
         destination.mkdir()
         archive_path=destination/'evidence.tar.gz'

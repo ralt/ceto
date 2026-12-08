@@ -3,8 +3,9 @@
 ## Native ublk frontend
 
 The Linux frontend now uses ublk, with Ceto's engine and live operational state
-remaining in SBCL. NBD remains available as a reference frontend and for its
-existing protocol regression suite. The integration lab defaults to ublk.
+remaining in SBCL. The integration lab and runtime use ublk exclusively. The NBD implementation,
+wire codecs, APIs, compatibility branches and harness were removed after the
+comparison. Earlier measurements and their source snapshots remain evidence.
 
 This changes the earlier decision to retain NBD: the user chose to accept a small
 native bridge to remove the socket transport. Performance is measured separately;

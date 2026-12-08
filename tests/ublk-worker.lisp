@@ -11,7 +11,7 @@
   (sb-thread:signal-semaphore (ublk-test-entered backing))
   (sb-thread:wait-on-semaphore (ublk-test-release backing)) (values nil :hole))
 
-(destructuring-bind (path device id-text sector-text &optional (frontend "ublk")) (uiop:command-line-arguments)
+(destructuring-bind (path device id-text sector-text) (uiop:command-line-arguments)
   (let* ((directory (pathname path)) (sector (parse-integer sector-text))
          (volume (make-array 16 :element-type '(unsigned-byte 8) :initial-element 13))
          (size (* 16 1024 1024)) (existing (probe-file (merge-pathnames "identity" directory)))
@@ -21,17 +21,11 @@
     (if existing (object-replace store (volume-key volume) nil (read-small-file oracle))
         (create-volume store volume size :sector-size sector))
     (let* ((session (open-volume-session store cache :dirty-byte-budget 1048576))
-           (server (if (equal frontend "ublk")
-                       (start-ublk-server session :device-id (parse-integer id-text))
-                       (progn
-                         (ensure-directories-exist #p"/run/ceto/") (sb-posix:chmod "/run/ceto" #o700)
-                         (start-nbd-server session "/run/ceto/2.sock")))))
+           (server (start-ublk-server session :device-id (parse-integer id-text))))
       (unless existing (write-durable-file oracle (object-read store (volume-key volume))) (sync-directory directory))
       (unwind-protect
            (progn
-             (if (equal frontend "ublk")
-                 (format t "READY ~A ~D~%" (ublk-server-path server) (ublk-server-cookie server))
-                 (write-line "READY /run/ceto/2.sock 0")) (finish-output)
+             (format t "READY ~A ~D~%" (ublk-server-path server) (ublk-server-cookie server)) (finish-output)
              (loop for line = (read-line *standard-input* nil) while line do
                (let ((words (uiop:split-string line)))
                  (cond
@@ -67,5 +61,5 @@
                    ((equal (first words) "stop") (return))
                    (t (error "Unknown ublk test command"))) (finish-output))))
         (when delay (sb-thread:signal-semaphore (ublk-test-release delay)))
-        (if (equal frontend "ublk") (stop-ublk-server server) (stop-nbd-server server))
+        (stop-ublk-server server)
         (close-volume-session session) (close-cache cache)))))

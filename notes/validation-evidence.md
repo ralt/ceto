@@ -163,3 +163,20 @@ without copying the cache payload devices; original fixtures remain in the VM.
 - Kernel: `artifacts/integration/5db21d7732444acfaf439d07c6eb2884/ublk-reports-e227a7589a3d4523896256a96f0e1b69/report.json`
 - Transport: `artifacts/integration/5db21d7732444acfaf439d07c6eb2884/transport-reports-e227a7589a3d4523896256a96f0e1b69/report.json`
 - Frozen source/native libraries: `artifacts/integration/5db21d7732444acfaf439d07c6eb2884/share/.ublk-check/e227a7589a3d4523896256a96f0e1b69/`
+
+## ublk-only cleanup gates
+
+NBD runtime code, wire codecs, exported APIs, compatibility branches, clients,
+harnesses and the guest's libnbd/nbd-client packages have been removed. The live
+session-limit test formerly sharing the wire-test file moved into `tests/session.lisp`.
+The current suite has **1,740 checks**; the difference is the 19 removed protocol
+checks, not a reduction in storage-engine coverage.
+
+- Fresh guest without NBD packages: `artifacts/integration/df8f4aa5076641969ed83212e173e843/ublk-reports-1e87ea1d36164af79e281aa3f723bf39/report.json`, both sector cases passed.
+- Six process-kill cases: `artifacts/crash/37205d46497549458dba03d8bb486569/report.json`, passed using a fresh saved runtime image built from the ublk-only ASDF system. Image construction asserted that `START-NBD-SERVER` does not exist.
+- Swank binding, evaluation, statistics, reconnect and shutdown: `artifacts/admin/f765d31e32b94cd4a3f9a99075967d02/report.json`, passed.
+
+Host workers now have bounded waits accommodating cold library initialization
+and normal Swank process exit. One redundant cold-start crash run was superseded
+by the passing saved-image run before final timing. No host checks/builds run
+concurrently with the final quiet-host SQL diagnostic reference.

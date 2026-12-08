@@ -34,7 +34,7 @@ process-local counters, not physical-device traffic or hard RSS measurements.
 
 `(ceto:clear-clean-cache session)` discards clean sectors while preserving dirty
 bytes. It is useful for cold-cache tests. Change admission bounds with
-`set-session-limits`; see [NBD operations](nbd.md).
+`set-session-limits`; see [live operations](operations.md).
 
 ## Integrity, restart and bounds
 

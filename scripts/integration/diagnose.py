@@ -117,21 +117,9 @@ def restore_mode(lab, original, report, mode):
             bench.run(['losetup','--sector-size','4096',device,str(path)])
             assert (Path('/sys/block') / name / 'loop/backing_file').read_text().strip() == str(path)
             lab.loops.append(device)
-        if lab.frontend == 'ublk': bench.run(['modprobe','ublk_drv'])
-        lab.service = bench.Service(lab.root, 'ceto-' + report['attempt'], 1048576, cache_devices, cache_directory=original/'cache', frontend=lab.frontend)
-        if lab.frontend == 'ublk':
-            lab.devices = ['/dev/ublkb'+str(i) for i in range(3)]
-        else:
-            bench.run(['modprobe','nbd','nbds_max=3','max_part=0'])
-            for i in range(3):
-                device='/dev/nbd'+str(i)
-                assert not (Path('/sys/block') / Path(device).name / 'pid').exists()
-                log=(lab.root/f'kernel-nbd-{i}.log').open('w')
-                child=subprocess.Popen(['python3',str(SOURCE/'scripts/integration/kernel-nbd.py'),'--run-id',lab.run_id,
-                                         '--socket',f'/run/ceto/{i}.sock','--device',device],stdout=log,stderr=subprocess.STDOUT)
-                lab.connectors.append(child)
-                bench.wait_for(lambda: (Path('/sys/block')/Path(device).name/'pid').exists(),timeout=30)
-                lab.devices.append(device)
+        bench.run(['modprobe','ublk_drv'])
+        lab.service = bench.Service(lab.root, 'ceto-' + report['attempt'], 1048576, cache_devices, cache_directory=original/'cache')
+        lab.devices = ['/dev/ublkb'+str(i) for i in range(3)]
         assert lab.service.command('limits 67108864') == 'OK'
     for device in lab.devices:
         (Path('/sys/block')/Path(device).name/'queue/max_sectors_kb').write_text('1024\n')
@@ -148,16 +136,15 @@ def main(args):
     output=Path('/state/results')/args.diagnostic
     output.mkdir()
     report=dict(passed=False, original_attempt=args.attempt, run_id=args.run_id, cases=[],
-                transactions=args.transactions, shared_buffers_mb=4, minimum_read_blocks=128,
+                transactions=args.transactions, write_transactions=args.write_transactions, shared_buffers_mb=4, minimum_read_blocks=128,
                 read_workload='4096-account range aggregates; Zipf 1.1 regions permuted across physical table',
                 source=str(SOURCE), limitations=['component profiles are separate from timed results',
                                                'PostgreSQL buffer reads can hit the OS page cache'])
     print('RESULTS '+str(output),flush=True)
     lab=bench.Lab.__new__(bench.Lab)
-    lab.frontend=old.get('frontend','nbd')
     lab.run_id=args.run_id;lab.attempt=args.diagnostic;lab.root=output;lab.images=old['images']
     lab.duration=10;lab.scales=[10];lab.catalog_bytes=1048576;lab.names=[];lab.loops=[];lab.devices=[]
-    lab.connectors=[];lab.ceph=None;lab.pg=None;lab.service=None;lab.mode=None
+    lab.ceph=None;lab.pg=None;lab.service=None;lab.mode=None
     lab.state_directory=None;lab.mapped_rbd=None;lab.mounted_rbd=None;lab.report={}
     try:
         component=output/'local-flush';component.mkdir()
@@ -211,30 +198,38 @@ def main(args):
             assert row['pg_io']['blocks_read']>=128 and row['block_io']['reads']>0
             if lab.service:
                 row['object-requests-during-local-read']={k:row['ceto_after']['provider'][k]-row['ceto_before']['provider'][k] for k in ('gets','puts')}
+            # Repeat the same hot-set queries after another OS page-cache drop.
+            # Report residual misses rather than assuming a single prime was enough.
+            bench.run(['sync']);Path('/proc/sys/vm/drop_caches').write_text('1\n')
+            repeated=measure(lab,output,mode+'-local-ssd-read-repeat','account-ranges.sql',10,args.transactions,device,regions=8)
+            report['cases'].append(repeated)
+            assert repeated['pg_io']['blocks_read']>=128 and repeated['block_io']['reads']>0
+            if lab.service:
+                repeated['object-requests-during-local-read']={k:repeated['ceto_after']['provider'][k]-repeated['ceto_before']['provider'][k] for k in ('gets','puts')}
                 assert lab.service.command('upload-on')=='OK'
                 lab.service.drain()
             totals_sql="select json_build_object('accounts',(select sum(abalance) from pgbench_accounts),'branches',(select sum(bbalance) from pgbench_branches),'tellers',(select sum(tbalance) from pgbench_tellers),'history',(select sum(delta) from pgbench_history),'transactions',(select count(*) from pgbench_history))"
             initial=json.loads(lab.sql(totals_sql))
             write_batches=1
-            measure(lab,output,mode+'-writes-warmup','tpcb.sql',10,args.transactions,device)
-            row=measure(lab,output,mode+'-writes','tpcb.sql',10,args.transactions,device)
+            measure(lab,output,mode+'-writes-warmup','tpcb.sql',10,args.write_transactions,device)
+            row=measure(lab,output,mode+'-writes','tpcb.sql',10,args.write_transactions,device)
             report['cases'].append(row)
             write_batches+=1
             if lab.service:
                 lab.service.drain()
                 assert lab.service.command('upload-off')=='OK'
-                row=measure(lab,output,'ceto-writes-upload-off','tpcb.sql',10,args.transactions,device)
+                row=measure(lab,output,'ceto-writes-upload-off','tpcb.sql',10,args.write_transactions,device)
                 report['cases'].append(row)
                 write_batches+=1
                 assert all(o['session']['dirty-bytes']<=67108864 for o in row['ceto_after']['osds'])
                 assert lab.service.command('upload-on')=='OK'
                 lab.service.drain()
-                row=measure(lab,output,'ceto-writes-upload-on-warm','tpcb.sql',10,args.transactions,device)
+                row=measure(lab,output,'ceto-writes-upload-on-warm','tpcb.sql',10,args.write_transactions,device)
                 report['cases'].append(row)
                 write_batches+=1
                 # Separate diagnostic pass: profiler overhead is never mixed
                 # with the unprofiled measurements above.
-                measure(lab,output,'ceto-writes-profile','tpcb.sql',10,args.transactions,device,profiled=True)
+                measure(lab,output,'ceto-writes-profile','tpcb.sql',10,args.write_transactions,device,profiled=True)
                 write_batches+=1
                 lab.service.drain()
                 assert lab.service.command('upload-off')=='OK'
@@ -244,7 +239,7 @@ def main(args):
                 lab.service.drain()
             totals=json.loads(lab.sql(totals_sql))
             assert totals['accounts']==totals['branches']==totals['tellers']==totals['history'],totals
-            assert totals['transactions']==initial['transactions']+args.transactions*write_batches
+            assert totals['transactions']==initial['transactions']+args.write_transactions*write_batches
             lab.docker('restart',lab.pg)
             bench.wait_for(lambda:lab.sql('select 1')=='1')
             assert json.loads(lab.sql(totals_sql))==totals
@@ -271,8 +266,8 @@ def main(args):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--run-id',required=True);p.add_argument('--attempt',required=True)
-    p.add_argument('--diagnostic',required=True);p.add_argument('--transactions',type=int,default=200);p.add_argument('--component-only',action='store_true')
+    p.add_argument('--diagnostic',required=True);p.add_argument('--transactions',type=int,default=200);p.add_argument('--write-transactions',type=int,default=1000);p.add_argument('--component-only',action='store_true')
     a=p.parse_args()
     assert all(re.fullmatch('[a-f0-9]{32}',x) for x in (a.run_id,a.attempt,a.diagnostic))
-    assert 20<=a.transactions<=200
+    assert 20<=a.transactions<=200 and 200<=a.write_transactions<=2000
     main(a)

@@ -14,12 +14,13 @@ import vm
 p=argparse.ArgumentParser()
 p.add_argument('fixture',type=Path)
 p.add_argument('--transactions',type=int,default=200)
+p.add_argument('--write-transactions',type=int,default=1000)
 p.add_argument('--component-only',action='store_true',help='Measure only local file/cache persistence, leaving the clusters stopped')
 a=p.parse_args()
-assert 20<=a.transactions<=200
+assert 20<=a.transactions<=200 and 200<=a.write_transactions<=2000
 fixture=a.fixture.resolve()
 old=json.loads((fixture/'reports/report.json').read_text())
-assert old['passed'] and len(old['cases'])==4
+assert old['passed'] and len(old['cases'])==4 and old['frontend']=='ublk'
 assert old.get('storage-format')==2, 'Use a fresh direct-block-cache fixture; no legacy format support'
 assert all(any(c['mode']==mode and c['scale']==10 for c in old['cases']) for mode in ('direct','ceto'))
 identifier=uuid.uuid4().hex
@@ -32,7 +33,7 @@ hashes={str(f.relative_to(source)):hashlib.sha256(f.read_bytes()).hexdigest() fo
 (directory/'sources.json').write_text(json.dumps(dict(head=vm.output(['git','rev-parse','HEAD']),hashes=hashes),indent=2)+'\n')
 guest_source='/share/.diagnostics/'+identifier+'/.source'
 command='CETO_LAB_SOURCE='+guest_source+' python3 '+guest_source+'/scripts/integration/diagnose.py'
-command+=' --run-id '+old['run-id']+' --attempt '+old['attempt']+' --diagnostic '+identifier+' --transactions '+str(a.transactions)
+command+=' --run-id '+old['run-id']+' --attempt '+old['attempt']+' --diagnostic '+identifier+' --transactions '+str(a.transactions)+' --write-transactions '+str(a.write_transactions)
 if a.component_only:command+=' --component-only'
 print('Diagnostic snapshot: '+str(directory),flush=True)
 vm.resume(fixture)

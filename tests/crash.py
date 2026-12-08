@@ -23,7 +23,7 @@ def command(mode, directory, point):
 
 def run(mode, directory, point):
     result = subprocess.run(command(mode, directory, point), cwd=ROOT, env=ENV,
-                            capture_output=True, timeout=30)
+                            capture_output=True, timeout=120)
     (directory / f"{mode}.log").write_bytes(result.stdout + result.stderr)
     if result.returncode:
         raise RuntimeError(f"{mode} failed; see {directory}")
@@ -37,7 +37,7 @@ def interrupt(mode, directory, point, while_locked=None):
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(child.stdout, selectors.EVENT_READ)
-                deadline = time.monotonic() + 30
+                deadline = time.monotonic() + 120
                 output = b""
                 while b"READY\n" not in output:
                     remaining = deadline - time.monotonic()

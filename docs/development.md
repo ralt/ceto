@@ -21,7 +21,7 @@ install system packages. The main ASDF system loads that bridge, including when
 saving an application image. Keep the adjacent shared libraries with the image
 and set `CETO_NATIVE_LIBRARY` when relocating the bridge.
 Dependencies are installed project-locally with Qlot; no global Quicklisp install
-is needed. Docker and a kernel NBD device are not needed.
+is needed. Docker and kernel block devices are not needed.
 
 ```sh
 ./scripts/deps.sh install
@@ -76,16 +76,6 @@ Then, from the repository root:
 The ASDF test operation runs the FiveAM suite. The shell command also runs the
 separate Python-controlled SIGKILL tests.
 
-Run the separate userspace NBD harness with libnbd installed (`libnbd0` on Debian):
-
-```sh
-./scripts/test-nbd.sh
-```
-
-This exercises the actual cache/session implementation through a private Unix
-socket, including write backpressure, protocol errors and crash recovery. It does
-not attach host block devices. See [NBD operations and limits](nbd.md).
-
 For the S3 adapter tests, start only the existing S3 emulator:
 
 ```sh
@@ -129,16 +119,14 @@ Linux with `ublk_drv`, io_uring support and permission to create/control devices
 The local integration lab loads modules only inside its private VM.
 
 ```sh
-./scripts/test-ublk.sh --transport
-./scripts/benchmark.sh --duration 30 --scales 1 10 --vcpus 12 --frontend ublk
+./scripts/test-ublk.sh
+./scripts/benchmark.sh --duration 30 --scales 1 10 --vcpus 12
 ```
 
-The first command tests real kernel IO and crash recovery for both sector sizes,
-then runs alternating NBD/ublk component controls. Reports, source snapshots and
+The first command tests real kernel IO and crash recovery for both sector sizes. Reports, source snapshots and
 failed fixtures are retained under `artifacts/integration/`. `--fixture PATH`
 resumes a stopped test VM with a new source snapshot and new test directories.
-The PostgreSQL benchmark always starts a fresh VM; `--frontend nbd` selects the
-reference frontend. Run timing workloads sequentially to avoid competing VMs.
+The PostgreSQL benchmark always starts a fresh VM. Run timing workloads sequentially to avoid competing VMs.
 
 Native library updates require stopping exports and restarting the process;
 rebuilding a shared object is not a supported live upgrade. Lisp inspection

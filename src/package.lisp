@@ -1,8 +1,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (defpackage #:ceto
   (:use #:cl)
-  (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams)
-                    (#:sock #:sb-bsd-sockets))
+  (:local-nicknames (#:bin #:lisp-binary) (#:ic #:ironclad) (#:fs #:flexi-streams))
   (:export #:start-ublk-server #:stop-ublk-server #:ublk-server-state #:remove-dead-ublk-device
            #:configure-catalog-cache #:catalog-cache-state
            #:cache-state #:clear-clean-cache
@@ -16,7 +15,6 @@
            #:cache-volume #:cache-id #:cache-size #:cache-sector-size
            #:object-read #:object-replace #:make-memory-store
            #:create-volume #:mark-dirty
-           #:start-nbd-server #:stop-nbd-server #:nbd-server-state #:notify-nbd-capacity
            #:set-session-limits
            #:open-volume-session #:session-write #:session-read #:session-flush #:close-volume-session))
 (in-package #:ceto)

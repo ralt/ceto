@@ -16,14 +16,13 @@ def main():
     parser.add_argument('--duration', type=int, default=10)
     parser.add_argument('--scales', type=int, nargs='+', default=[1, 10])
     parser.add_argument('--catalog-cache-bytes', type=int, default=1048576)
-    parser.add_argument('--frontend', choices=['ublk','nbd'], default='ublk')
     parser.add_argument('--vcpus', type=int, default=12)
     args = parser.parse_args()
     assert 1 <= args.duration <= 3600 and args.scales and all(1 <= scale <= 50 for scale in args.scales)
     assert 0 <= args.catalog_cache_bytes <= 16777216
     directory = vm.boot(vcpus=args.vcpus)
     manifest = json.loads((directory / 'vm.json').read_text())
-    command = 'CETO_LAB_FRONTEND='+args.frontend+' python3 /share/.source/scripts/integration/benchmark.py --run-id ' + manifest['run-id']
+    command = 'python3 /share/.source/scripts/integration/benchmark.py --run-id ' + manifest['run-id']
     command += ' --duration ' + str(args.duration) + ' --scales ' + ' '.join(map(str, args.scales))
     command += ' --catalog-cache-bytes ' + str(args.catalog_cache_bytes)
     with (directory / 'host-vmstat.log').open('w') as stream:

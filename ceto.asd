@@ -1,6 +1,6 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (asdf:defsystem "ceto"
-  :description "Object-backed block volumes: local SSD cache, native ublk/NBD and cloud object primitives"
+  :description "Object-backed block volumes: local SSD cache, native ublk and cloud object primitives"
   :version "0.1.0"
   :license "GPL-3.0-only"
   :depends-on ("sb-posix" "sb-bsd-sockets" "ironclad" "lisp-binary" "flexi-streams"
@@ -24,8 +24,6 @@
                (:file "src/s3")
                (:file "src/chunks")
                (:file "src/catalog-cache")
-               (:file "src/nbd-wire")
-               (:file "src/nbd")
                (:file "src/ublk")
                (:file "src/admin")))
 
@@ -35,7 +33,7 @@
   :depends-on ("ceto" (:version "fiveam" "1.4.3"))
   :serial t
   :components ((:file "tests/device-fixture") (:file "tests/persistence") (:file "tests/session")
-               (:file "tests/layouts") (:file "tests/nbd-wire")
+               (:file "tests/layouts")
                (:file "tests/object-store") (:file "tests/statistics") (:file "tests/chunks") (:file "tests/catalog-cache") (:file "tests/clean-cache"))
   :perform (test-op (operation component)
              (declare (ignore operation component))

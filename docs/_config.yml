@@ -32,7 +32,6 @@ exclude:
   - development.md
   - integration.md
   - lab.md
-  - nbd.md
   - operations.md
   - persistence.md
   - s3.md
