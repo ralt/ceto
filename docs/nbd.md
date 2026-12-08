@@ -7,7 +7,7 @@ socket. Requests use the local block-device cache and bounded offset-chunk
 uploader. The [private VM lab](integration.md) exercises kernel NBD, Ceph RBD and
 PostgreSQL; the userspace harness below checks protocol and storage behaviour.
 
-See [the ublk comparison](ublk.md) for the alternative frontend evaluation.
+The frontend decision is recorded in [internal architecture decisions](../notes/architecture-decisions.md).
 
 ## Protocol and limits
 

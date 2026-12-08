@@ -61,4 +61,4 @@ scan, publication or attachment, rather than by every warm lookup.
 A miss still scans the catalog, and publication still rewrites it. This cache
 reduces repeated lookup work; it does not replace the catalog with a paged index.
 The [SSD LFU cache](clean-cache.md) holds payload chunks separately. See
-[PostgreSQL testing findings](postgresql-findings.md) for measurements and limits.
+[PostgreSQL testing findings](benchmarks.md) for measurements and limits.

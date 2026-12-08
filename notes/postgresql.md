@@ -1,11 +1,45 @@
----
----
-# PostgreSQL findings
+# PostgreSQL engineering notes
+
+The initial measurements below used one shared 4-vCPU, 8-GiB VM for Ceph,
+PostgreSQL, Ceto and Azurite. They do not isolate storage-engine cost from CPU
+contention. A 12-vCPU rerun with CPU utilization and pressure telemetry follows.
+
+## Why writes can be slower with uploads stopped
+
+Direct Ceph submits local block IO directly. Ceto adds kernel NBD/socket
+transport, worker wakeups and copies, then a serialized cache-device cursor.
+Every touched 64-KiB slot reads and validates a 4-KiB mapping record, writes the
+payload, and encodes/writes that mapping again. A small overwrite therefore has
+extra IO and codec work even when no object request is needed. The slot table is
+bounded in RAM, but the per-sector sequence records are still reread on writes.
+
+In the original 200-transaction upload-off control, the three sessions together
+recorded 1,927 write calls and 1,887 flush calls. Of those flush calls, 28 were redundant and 1,859 performed device syncs. BlueStore can emit several local IOs
+per SQL commit; Ceto adds overhead on those IOs while retaining BlueStore
+and RocksDB underneath. The local-only component is insufficient to attribute
+the remaining whole-stack penalty to any single layer.
+
+## Why background uploads interfere
+
+Foreground writes do not wait for a provider response. Uploads nevertheless use
+CPU for checksums and codecs, SSD bandwidth for snapshot reads/prepared files,
+and filesystem sync bandwidth for prepared jobs and catalog publication. They
+also acquire the session/device locks for local snapshots and clean-state
+updates. Publication syncs and network work run outside foreground write locks.
+An upload still makes the same hardware busier and can lengthen foreground
+flushes. On a shared filesystem, flush contention extends beyond Ceto mutexes.
+
+This lab also runs Azurite on the same VM and physical backing disk. The 4-vCPU
+on/off/on result therefore conflates upload work, emulator work and host IO
+competition. It demonstrates interference in that setup, not its exact production
+magnitude or a proof that NBD is the main cause. A larger CPU allocation and
+utilization/pressure data are needed before attributing the slowdown.
+
 
 Ceto's local storage engine now writes directly into a block-device cache.
 A flush syncs payloads and mapping metadata together. Local reads use requested
-ranges instead of hashing entire cached objects. See [the architecture](architecture.md)
-and [persistence details](persistence.md) for the integrity choices.
+ranges instead of hashing entire cached objects. See [the architecture](../docs/architecture.md)
+and [persistence details](../docs/persistence.md) for the integrity choices.
 
 ## Full-stack transaction results
 
@@ -39,7 +73,7 @@ writes stay local.
 
 Runtime and harness snapshots match commit `2821d5c`. Retained receipt:
 `artifacts/integration/ddd579540392474db4b00d2cb42db9e4/reports/report.json`.
-The [reproduction guide](integration.md) describes the lab.
+The [reproduction guide](../docs/integration.md) describes the lab.
 
 ## Read and write diagnostics
 

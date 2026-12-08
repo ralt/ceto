@@ -88,3 +88,11 @@ actual evidence.
   and push as work proceeds, as authorized by the user.
 - The main `ceto` ASDF system loads every runtime dependency so it can be saved
   as an application image. Keep only development/test libraries in test systems.
+
+- Treat the GitHub Pages site as product material. Publish only visitor-facing
+  overviews, design tradeoffs, benchmark expectations and reliability scope.
+  Keep profiles, fixture IDs, optimization reports and technology evaluations in
+  `notes/` or excluded engineering Markdown files. Do not market the Lisp runtime.
+  Check the built HTML and static files so internal notes cannot leak through
+  unlinked pages. Benchmarks must disclose resources and measured CPU headroom;
+  a larger vCPU count alone does not establish a CPU-unconstrained result.

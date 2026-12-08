@@ -49,7 +49,7 @@ unfinished. Tests currently use local emulators; see the
 
 ## Try it locally
 
-Follow the [development guide](https://margaine.com/ceto/development.html) to install the prerequisites,
+Follow the [development guide](https://github.com/ralt/ceto/blob/main/docs/development.md) to install the prerequisites,
 then run the local persistence and crash tests:
 
 ```sh
@@ -61,17 +61,18 @@ Dependencies stay inside the project. These tests need no Docker or host block
 devices. The development guide covers configuration and the other test suites.
 
 To try the complete storage path, follow the
-[PostgreSQL integration guide](https://margaine.com/ceto/integration.html). It compares ordinary Ceph
+[PostgreSQL integration guide](https://github.com/ralt/ceto/blob/main/docs/integration.md). It compares ordinary Ceph
 OSD disks with Ceto-backed OSDs inside a private VM.
 
 ## Documentation
 
 - [Architecture and tradeoffs](https://margaine.com/ceto/architecture.html)
-- [Development and local tests](https://margaine.com/ceto/development.html)
-- [Operations and cost estimates](https://margaine.com/ceto/operations.html)
-- [PostgreSQL integration and benchmarks](https://margaine.com/ceto/integration.html)
+- [Development and local tests](https://github.com/ralt/ceto/blob/main/docs/development.md)
+- [Operations and cost estimates](https://github.com/ralt/ceto/blob/main/docs/operations.md)
+- [Benchmarks](https://margaine.com/ceto/benchmarks.html)
+- [Reproduce the PostgreSQL lab](https://github.com/ralt/ceto/blob/main/docs/integration.md)
 - [Test results and limitations](https://margaine.com/ceto/validation.html)
-- [Comparison with existing projects](https://margaine.com/ceto/alternatives.html)
+- [Comparison with existing projects](https://github.com/ralt/ceto/blob/main/docs/alternatives.md)
 
 ## License
 

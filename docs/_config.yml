@@ -16,7 +16,25 @@ defaults:
       path: ""
     values:
       layout: default
+      published: false
 exclude:
   - Gemfile
   - Gemfile.lock
   - README.md
+  # Public site: product, design, benchmarks and reliability only.
+  # Engineering documentation is linked from GitHub, not published by Pages.
+  - alternatives.md
+  - catalog-cache.md
+  - chunks.md
+  - clean-cache.md
+  - cloud-adapters.md
+  - design-notes.md
+  - development.md
+  - integration.md
+  - lab.md
+  - nbd.md
+  - operations.md
+  - persistence.md
+  - s3.md
+  - storage-sdks.md
+  - stress-testing.md

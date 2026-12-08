@@ -1,38 +1,50 @@
 ---
-title: Ceto documentation
+published: true
+title: Object storage for Linux disks
+description: Use object storage for capacity and a local SSD for the data your applications use most.
 ---
-# Ceto documentation
+# More disk, less local storage
 
-Ceto turns object storage into Linux disks, using local SSDs for active data and
-incoming writes. Applications connect through NBD (Network Block Device) and use
-their usual storage stack.
+Ceto turns object storage into Linux disks through NBD (Network Block Device).
+A local SSD keeps active data and incoming writes close to your applications;
+object storage holds the rest.
 
-Ceto is a development prototype. Local flushes, background uploads, bounded
-caches and cloud adapters are implemented; production deployment and clean
-attachment on another machine are still unfinished.
+A 1 TB volume could use 50 GB of local SSD. The SSD needs room for frequently
+used data and writes waiting to upload, rather than the entire volume.
 
-## Understand the design
+## Keep your storage stack
 
-Start with [the architecture](architecture.md): what belongs on SSD, what goes to
-object storage, and why flush durability is local. The
-[alternatives comparison](alternatives.md) explains how this differs from other
-object-backed storage projects.
+Applications see a normal block device and use their usual filesystems and
+tools. With Ceph, RBD volumes, snapshots, clones and replication stay in place.
+Adapters support Amazon S3, Azure Blob Storage and Google Cloud Storage.
 
-## Run and inspect Ceto
+## Write locally, upload in the background
 
-Follow the [development guide](development.md) to install dependencies and run the
-local tests. The [live operations guide](operations.md) covers Emacs connections,
-limits, statistics and request-cost estimates.
+A flush persists writes on the local SSD without waiting for object storage.
+Ceto combines changes locally before uploading them. Reads use local data when
+available and fetch missing data from object storage.
 
-The [PostgreSQL lab](integration.md) exercises the whole path through Linux NBD,
-Ceph and RBD. Read [the testing findings](postgresql-findings.md) for the work
-behind it, and [validation](validation.md) for actual results and limits.
+That makes the local SSD part of the durability boundary. Until upload finishes,
+it holds the newest copy. With Ceph, replication provides the surviving copies
+needed to recover from a failed SSD. Other consumers need their own redundancy.
 
-## Read the protocol details
+[How it works and the tradeoffs](architecture.md)
 
-- [Local persistence and recovery](persistence.md)
-- [Offset chunks, publication and reclamation](chunks.md)
-- [Clean SSD caching](clean-cache.md) and [bounded metadata caching](catalog-cache.md)
-- [NBD protocol and request admission](nbd.md), plus [the ublk evaluation](ublk.md)
-- [S3](s3.md), [Azure and GCS](cloud-adapters.md)
-- [Stress tests](stress-testing.md) and [the container baseline](lab.md)
+## Size for the workload
+
+Frequently accessed data benefits from the local cache. Workloads that outgrow
+it fetch more data from object storage. Sustained writes also need enough upload
+capacity to keep the SSD from filling; writes wait when the dirty-data limit is
+reached.
+
+[Benchmarks and sizing considerations](benchmarks.md) · [Reliability](validation.md)
+
+## Try Ceto
+
+Ceto is a development prototype. Local persistence, background uploads and cloud
+adapters are implemented and tested locally. Production deployment and moving a
+volume cleanly between machines remain unfinished.
+
+The [repository](https://github.com/ralt/ceto) includes a
+[development guide](https://github.com/ralt/ceto/blob/main/docs/development.md)
+and a [local Ceph/PostgreSQL lab](https://github.com/ralt/ceto/blob/main/docs/integration.md).

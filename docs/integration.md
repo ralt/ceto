@@ -30,7 +30,7 @@ docker compose build tools
 ./scripts/benchmark.sh --duration 10 --scales 1 10
 ```
 
-The guest has four vCPUs, 8 GiB RAM and a 40 GiB sparse disk. Allow roughly
+The guest defaults to 12 vCPUs and 8 GiB RAM and a 40 GiB sparse disk. Allow roughly
 20 GiB of host disk for the initial build and run, with additional space for
 retained attempts. The script requires KVM and fails if it is unavailable;
 emulated CPU timings would be misleading. It uses the running host's kernel
@@ -40,7 +40,10 @@ The root image uses a digest-pinned Debian base and a complete explicit package
 list in `docker/integration/guest-packages.lock`. Debian repositories must still
 carry those package versions. Ceph, PostgreSQL and Azurite images are digest
 pinned; the locally built tools image is recorded by content ID. The run records
-the QEMU/kernel versions, source hashes and image IDs. Lisp dependencies come
+the QEMU/kernel versions, source hashes and image IDs. `--vcpus` controls CPU
+allocation; it cannot exceed the host CPU affinity. Phase reports include
+aggregate and per-vCPU utilization, IO wait, steal time and CPU/IO pressure.
+Guest and host `vmstat` logs retain samples throughout the comparison. Lisp dependencies come
 from the copied project-local `.qlot/` environment and committed Qlot lock.
 
 The runner creates a new VM for every comparison, prints progress, exports the
@@ -161,4 +164,5 @@ services stopped:
 Diagnostics require a fresh version-2 cache fixture; there is no legacy-format
 migration. Source hashes are recorded. The retained databases receive additional
 transactions, so repeated diagnostics are not bit-identical replay.
-See [the findings](postgresql-findings.md) for results and remaining bottlenecks.
+See [public benchmark guidance](benchmarks.md) for workload expectations and
+[engineering notes](../notes/postgresql.md) for measurements and investigation.
