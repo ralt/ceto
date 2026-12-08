@@ -16,14 +16,17 @@ def main():
     parser.add_argument('--duration', type=int, default=10)
     parser.add_argument('--scales', type=int, nargs='+', default=[1, 10])
     parser.add_argument('--catalog-cache-bytes', type=int, default=1048576)
+    parser.add_argument('--vcpus', type=int, default=12)
     args = parser.parse_args()
     assert 1 <= args.duration <= 3600 and args.scales and all(1 <= scale <= 50 for scale in args.scales)
     assert 0 <= args.catalog_cache_bytes <= 16777216
-    directory = vm.boot()
+    directory = vm.boot(vcpus=args.vcpus)
     manifest = json.loads((directory / 'vm.json').read_text())
     command = 'python3 /share/.source/scripts/integration/benchmark.py --run-id ' + manifest['run-id']
     command += ' --duration ' + str(args.duration) + ' --scales ' + ' '.join(map(str, args.scales))
     command += ' --catalog-cache-bytes ' + str(args.catalog_cache_bytes)
+    with (directory / 'host-vmstat.log').open('w') as stream:
+        host_monitor = subprocess.Popen(['vmstat', '-w', '-t', '1'], stdout=stream, stderr=subprocess.STDOUT)
     remote_directory = None
     result = None
     try:
@@ -55,6 +58,8 @@ def main():
         if result or not remote_directory:
             raise RuntimeError('Benchmark failed or produced no report; inspect ' + str(directory / 'benchmark.log'))
     finally:
+        host_monitor.terminate()
+        host_monitor.wait(timeout=10)
         # Stop exactly this fixture; retain the disk, private cache identity,
         # source snapshot and logs. No cache payload is copied onto another host.
         guard = "grep -q 'ceto.e2e=" + manifest['run-id'] + "' /proc/cmdline && systemctl poweroff"

@@ -11,6 +11,7 @@ import socket
 import subprocess
 import time
 import uuid
+from cpu_usage import snapshot as cpu_snapshot, interval as cpu_interval
 
 SOURCE = Path(os.environ.get('CETO_LAB_SOURCE', '/share/.source'))
 KEY = 'b2JqZWN0YmQtbGFiLXN0b3JhZ2Uta2V5LWRldmVsb3BtZW50LW9ubHk='
@@ -137,7 +138,7 @@ class Lab:
         self.report = {'run-id': run_id, 'attempt': self.attempt, 'passed': False, 'cases': [],
                        'storage-format': 2, 'duration-seconds': duration, 'scales': scales, 'images': self.images,
                        'catalog-cache-byte-budget-per-osd': catalog_bytes, 'cache-bytes-per-osd': 64 * 1024 * 1024, 'pg-memory-limit': 128 * 1024 * 1024,
-                       'resources': {'vcpus': 4, 'memory-mib': 8192, 'accelerator': 'kvm'},
+                       'resources': {'vcpus': os.cpu_count(), 'memory-mib': 8192, 'accelerator': 'kvm'},
                        'kernel': os.uname().release, 'machine-id': Path('/etc/machine-id').read_text().strip(),
                        'workload': 'TPC-B-style SQL, Zipf account locality 1.1, one client, seed 42',
                        'limitations': ['one physical host', 'short cold/warm runs, not sustainable throughput proof',
@@ -307,6 +308,7 @@ class Lab:
     def phase(self, case, scale, phase):
         self.sql("select pg_stat_reset();")
         before = self.snapshot()
+        cpu_before = cpu_snapshot()
         started = time.monotonic()
         text = self.docker('exec', self.pg, 'pgbench', '-U', 'postgres', '-T', str(self.duration), '-c', '1', '-j', '1',
             '-n', '-M', 'prepared', '--random-seed=42', '-r', '-l', '--log-prefix=/tmp/ceto-' + phase,
@@ -325,7 +327,8 @@ class Lab:
         io = json.loads(self.sql("select json_build_object('blocks_read',blks_read,'buffer_hits',blks_hit,'commits',xact_commit) from pg_stat_database where datname='postgres'"))
         result = {'transactions': transactions, 'tps': tps, 'wall-seconds': elapsed,
                   'latency-ms': {'p50': percentile(.50), 'p95': percentile(.95), 'p99': percentile(.99)},
-                  'database-io': io, 'ceto-before': before, 'ceto-after': self.snapshot()}
+                  'database-io': io, 'ceto-before': before, 'ceto-after': self.snapshot(),
+                  'cpu-usage': cpu_interval(cpu_before, cpu_snapshot())}
         print(f'PHASE {self.mode} scale={scale} {phase}: {tps:.2f} tps', flush=True)
         return result
 
@@ -450,6 +453,8 @@ class Lab:
             self.service.stop()
 
     def execute(self, modes):
+        monitor_log = (self.root / 'guest-vmstat.log').open('w')
+        monitor = subprocess.Popen(['vmstat', '-w', '-t', '1'], stdout=monitor_log, stderr=subprocess.STDOUT)
         try:
             print('LOAD IMAGES', flush=True)
             existing = subprocess.run(['docker', 'image', 'inspect', *self.images.values()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -465,6 +470,7 @@ class Lab:
             self.report['failure'] = repr(exc)
             raise
         finally:
+            monitor.terminate(); monitor.wait(timeout=10); monitor_log.close()
             self.save()
             try:
                 self.cleanup()

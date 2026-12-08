@@ -49,7 +49,9 @@ def snapshot_source(source, dependency_source=None):
         shutil.copytree(ROOT / '.qlot', source / '.qlot', symlinks=True)
 
 
-def boot():
+def boot(*, vcpus=12, memory_mib=8192):
+    assert 1 <= vcpus <= len(os.sched_getaffinity(0)), "Refuse CPU overcommit beyond host affinity"
+    assert 4096 <= memory_mib <= 16384
     if not os.access('/dev/kvm', os.R_OK | os.W_OK):
         raise RuntimeError('KVM access is required for comparable local timings')
     spec = importlib.util.spec_from_file_location('guest_builder', ROOT / 'scripts/integration/build-image.py')
@@ -79,7 +81,7 @@ def boot():
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
     command = [
-        'qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-m', '8192', '-smp', '4',
+        'qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-m', str(memory_mib), '-smp', str(vcpus),
         '-name', 'ceto-' + run_id, '-smbios', 'type=1,product=Ceto integration VM',
         '-kernel', str(image / 'vmlinuz'), '-initrd', str(image / 'initrd.gz'),
         '-append', 'root=/dev/vda rw console=ttyS0 ceto.e2e=' + run_id,
@@ -91,7 +93,8 @@ def boot():
     ]
     run(command)
     manifest = {'run-id': run_id, 'directory': str(directory), 'ssh-port': port, 'image': str(image),
-                'resources': {'accelerator': 'kvm', 'memory-mib': 8192, 'vcpus': 4}, 'images': dict(zip(['ceph', 'postgres', 'azurite', 'tools'], ids)),
+                'resources': {'accelerator': 'kvm', 'memory-mib': memory_mib, 'vcpus': vcpus,
+                              'host-available-logical-cpus': len(os.sched_getaffinity(0))}, 'images': dict(zip(['ceph', 'postgres', 'azurite', 'tools'], ids)),
                 'source-head': output(['git', 'rev-parse', 'HEAD']),
                 'tracked-source-dirty': bool(output(['git', 'diff', '--name-only', 'HEAD'])),
                 'qemu-version': output(['qemu-system-x86_64', '--version']).splitlines()[0], 'command': command}

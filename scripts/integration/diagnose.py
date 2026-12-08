@@ -48,6 +48,7 @@ def measure(lab, output, label, workload, scale, count, device, profiled=False, 
     block_before = block_state(device)
     if profiled:
         profile_start()
+    cpu_before = bench.cpu_snapshot()
     started = time.monotonic()
     try:
         result = lab.docker('exec', lab.pg, 'pgbench', '-U', 'postgres', '-n', '-M', 'prepared',
@@ -55,6 +56,7 @@ def measure(lab, output, label, workload, scale, count, device, profiled=False, 
             '-D', 'regions=' + str(regions or 100000 * scale // 4096), '-D', 'accounts=' + str(100000 * scale),
             '-D', 'branches=' + str(scale), '-D', 'tellers=' + str(10 * scale), '-f', '/tmp/' + workload,
             'postgres', timeout=900)
+        cpu_after = bench.cpu_snapshot()
     finally:
         if profiled:
             profile_stop(output / (label + '-cpu.txt'))
@@ -70,6 +72,7 @@ def measure(lab, output, label, workload, scale, count, device, profiled=False, 
     after = lab.snapshot()
     block_after = block_state(device)
     row = dict(label=label, workload=workload, profiled=profiled, transactions=count, tps=tps,
+               cpu_usage=bench.cpu_interval(cpu_before, cpu_after),
                seconds=elapsed, pg_io=pg_io(lab), block_io={k: block_after[k]-block_before[k] for k in block_before},
                ceto_before=before, ceto_after=after,
                latency_ms={f'p{q}':latency[int((len(latency)-1)*q/100)] for q in (50,95,99)})

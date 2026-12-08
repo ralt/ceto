@@ -36,6 +36,8 @@ command+=' --run-id '+old['run-id']+' --attempt '+old['attempt']+' --diagnostic 
 if a.component_only:command+=' --component-only'
 print('Diagnostic snapshot: '+str(directory),flush=True)
 vm.resume(fixture)
+with (directory/'host-vmstat.log').open('w') as stream:
+    host_monitor=subprocess.Popen(['vmstat','-w','-t','1'],stdout=stream,stderr=subprocess.STDOUT)
 try:
     with (directory/'run.log').open('w') as log:
         child=subprocess.Popen(vm.ssh_command(manifest,[command]),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
@@ -54,6 +56,7 @@ try:
     else:
         raise RuntimeError('No diagnostic archive; inspect retained guest and run.log')
 finally:
+    host_monitor.terminate();host_monitor.wait(timeout=10)
     try:
         subprocess.run(vm.ssh_command(manifest,["grep -q 'ceto.e2e="+old['run-id']+"' /proc/cmdline && systemctl poweroff"]),timeout=10,
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
