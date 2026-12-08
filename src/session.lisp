@@ -1,6 +1,8 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (in-package #:ceto)
 
+(defgeneric notify-block-capacity (server))
+
 (defgeneric backing-read (backing offset length)
   (:documentation "Return exact octets and :DATA, or NIL :HOLE for known unallocated data."))
 (defstruct empty-backing)

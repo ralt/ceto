@@ -8,8 +8,9 @@ Read `docs/architecture.md` and `README.md`. Consult
 - Optimize for Ceph BlueStore as the primary consumer. General-purpose support
   must not add unnecessary work to the Ceph data path. Keep application payload
   integrity separate from Ceto's own mapping and recovery-metadata correctness.
-- Use Common Lisp on SBCL for the native NBD service and provider-neutral
-  object-storage adapters. Support live inspection and operational changes.
+- Use Common Lisp on SBCL for the native block service (ublk by default, NBD
+  reference) and provider-neutral object-storage adapters. Support live inspection
+  and operational changes.
 - Rely on the ecosystem: look for established libraries and existing tools
   before writing supporting infrastructure ourselves. Prefer reuse when it
   fits the required behaviour; own Ceto's storage protocol and durability rules.
@@ -35,6 +36,8 @@ Read `docs/architecture.md` and `README.md`. Consult
   as a pinned, local test emulator.
 - Swank is approved as a runtime dependency for Emacs inspection. Keep its
   listener opt-in and bound to loopback; remote access uses SSH forwarding.
+- Native ublk uses approved libublksrv/liburing through bundled `sb-alien`.
+  Build pinned project-local native dependencies with `scripts/native-build.sh`.
 - SBCL's bundled `sb-bsd-sockets` is approved for the native Unix-socket NBD layer.
 - Match LOCAL-DISK durability. Flush the local cache block device; upload asynchronously.
 - Do not build a second replication system in Ceto. Redundancy and disk-loss

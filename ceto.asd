@@ -1,6 +1,6 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 (asdf:defsystem "ceto"
-  :description "Object-backed block volumes: local SSD cache, native NBD and cloud object primitives"
+  :description "Object-backed block volumes: local SSD cache, native ublk/NBD and cloud object primitives"
   :version "0.1.0"
   :license "GPL-3.0-only"
   :depends-on ("sb-posix" "sb-bsd-sockets" "ironclad" "lisp-binary" "flexi-streams"
@@ -26,6 +26,7 @@
                (:file "src/catalog-cache")
                (:file "src/nbd-wire")
                (:file "src/nbd")
+               (:file "src/ublk")
                (:file "src/admin")))
 
 (asdf:defsystem "ceto/tests"

@@ -8,7 +8,7 @@ same Ceph configuration using ordinary local disks:
 ```text
 PostgreSQL -> ext4 -> kernel RBD -> three replicated BlueStore OSDs
                                       |-> direct: sparse local disks
-                                      |-> Ceto: kernel NBD -> local block-device cache
+                                      |-> Ceto: native ublk -> local block-device cache
                                                           -> object storage
 ```
 
@@ -68,7 +68,7 @@ The Ceph lab disables authentication; its network is confined to the guest.
 Both modes use Ceph 19.2.3, three 8 GiB BlueStore disks, eight PGs and a replicated
 RBD pool with `size=3`, `min_size=2`. Logical sectors are 4 KiB and maximum requests
 are 1 MiB. The direct mode uses sparse loop devices. Ceto supplies the three disks
-through kernel NBD and uploads 1 MiB offset chunks to a filesystem-backed Azurite
+through native ublk and uploads 1 MiB offset chunks to a filesystem-backed Azurite
 instance in the guest. The engine's default chunk size remains unchanged.
 
 Each Ceto OSD has a private 128 MiB loop block device backed by an owned sparse
@@ -119,12 +119,12 @@ or remote failure modes. The three logical Ceph hosts share one physical machine
 Orderly database restart checks do not prove power-loss or machine-loss recovery.
 See [validation](../notes/validation-evidence.md) for measured runs and retained evidence.
 
-The harness uses [libnbd](https://libguestfs.org/libnbd.3.html) to negotiate block
-constraints, then passes the connected socket to the Linux NBD driver; Python
-is outside the data path. Debian nbd-client 3.26.1 does not request the block-size
-information Ceto requires. RBD mapping uses
-[`noudev`](https://docs.ceph.com/en/latest/man/8/rbd/) because the guest's Ceph
-container does not run the host udev rules.
+The default frontend is native ublk: a libublksrv/liburing bridge sends bounded
+requests to the Lisp engine without a socket transport. The comparison can use
+`--frontend nbd` to select the reference frontend. In that mode libnbd negotiates
+block constraints before handing the connected socket to the Linux NBD driver;
+Python is outside the data path. Both modes use the same local cache engine,
+sector size, replication and durability settings.
 
 ## Diagnose read and local-commit costs
 
@@ -143,7 +143,7 @@ and stops the VM afterward. No cache is copied to another machine or path.
 The diagnostic runs 200 seeded SQL queries/transactions per case. Read cases
 aggregate 4,096-account ranges with Zipf locality. PostgreSQL uses 4 MiB shared
 buffers, and measured reads must leave those buffers, reach kernel RBD and, for
-Ceto, reach the NBD session API. A smaller eight-range hot set is primed on SSD;
+Ceto, reach the Ceto session API. A smaller eight-range hot set is primed on SSD;
 its object request counts are reported rather than assumed to be zero.
 
 Warm transaction controls compare uploads running, stopped and running again.

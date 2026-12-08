@@ -1,6 +1,41 @@
 # Validation evidence
 
-## Latest Ceph/PostgreSQL run: 2026-12-08
+## Native ublk gates: 2026-12-08
+
+Real kernel ublk IO passed with 512-byte and 4 KiB logical sectors. Each sector
+case ran 600 seeded operations and 800 concurrent writes with byte comparisons,
+FLUSH progress under write-admission pressure, slow-read isolation, active-buffer
+shutdown, two SIGKILL/recovery boundaries, and corrupt-map attachment refusal.
+The original dirty cache and its private metadata stayed inside the same VM.
+These are process-death tests, not independent-machine or power-loss evidence.
+
+Initial kernel receipt (retained guest):
+`artifacts/integration/5db21d7732444acfaf439d07c6eb2884`,
+`/state/ublk-check/8fe95ee575b04ed7a4ea4ac29aa5706a/report.json`.
+Host log: `/tmp/ceto-native-kernel-check-6.log`.
+The source snapshots preserve each attempt. Earlier failures exposed synchronous
+deletion waiting on an open consumer descriptor and asynchronous kernel cleanup
+outliving waitpid; lifecycle tests and strict token-checked cleanup cover those.
+
+The shared engine/notifier regressions also passed: 1,759 FiveAM checks, six
+process-kill cases and all 15 NBD cases.
+
+- Core crash receipt: `artifacts/crash/4c981b3e29e34be6a06ec7c0600244e2/report.json`
+- NBD receipt: `artifacts/nbd/eb3b98c1f07e4aa0afb6b4bb1c6c376a/report.json`
+
+
+## Native ublk Ceph/PostgreSQL: 2026-12-08
+
+All four 30-second transaction cases passed in a fresh 12-vCPU, 8-GiB KVM guest,
+with unchanged cache/upload budgets. SQL consistency, durability settings and
+database restart checks passed in both ordinary-OSD and Ceto modes.
+
+Receipt: `artifacts/integration/f7683a7a9a94493799c213c4452452b4/reports/report.json`.
+Source hashes and native libraries are retained with the fixture. See
+[PostgreSQL findings](postgresql.md) for measurements and comparison limits.
+
+
+## Previous NBD Ceph/PostgreSQL run: 2026-12-08
 
 All four 30-second transaction cases and all ten diagnostic cases passed with
 12 vCPUs and unchanged 8 GiB RAM and cache budgets. SQL consistency and restart
@@ -117,3 +152,14 @@ production deployment and device power-loss behavior remain unfinished or unveri
 The [alternatives comparison](../docs/alternatives.md) records pinned source reviews and
 a focused GlideFS conformance experiment. Its retained fixtures describe that
 experiment's source revision, not the current Ceto storage format.
+
+## Final native frontend rerun
+
+Both sector cases passed again with the final bridge, including concurrent stop
+calls, process-death recovery and corrupt-map refusal. Matched alternating
+NBD/ublk transport controls also passed. Reports and worker logs were exported
+without copying the cache payload devices; original fixtures remain in the VM.
+
+- Kernel: `artifacts/integration/5db21d7732444acfaf439d07c6eb2884/ublk-reports-e227a7589a3d4523896256a96f0e1b69/report.json`
+- Transport: `artifacts/integration/5db21d7732444acfaf439d07c6eb2884/transport-reports-e227a7589a3d4523896256a96f0e1b69/report.json`
+- Frozen source/native libraries: `artifacts/integration/5db21d7732444acfaf439d07c6eb2884/share/.ublk-check/e227a7589a3d4523896256a96f0e1b69/`

@@ -230,3 +230,52 @@ Diagnostic receipt:
 The directory contains SQL logs, source hashes and separate profiles. CPU
 telemetry and all original fixture state are retained. The VM is stopped after
 collecting the reports.
+
+## Native ublk: first full workload run (2026-12-08)
+
+The frontend changed to native ublk; the direct block-cache format, uploader,
+64 MiB payload budgets and two upload workers per OSD stayed unchanged. A fresh
+12-vCPU/8-GiB VM ran every phase for 30 seconds. All four SQL integrity and
+restart checks passed. There was no competing test VM during timing.
+
+| Mode | Database | Cold TPS | Warm TPS | Warm p95 / p99 ms |
+| --- | --- | ---: | ---: | ---: |
+| Local OSDs | 22 MiB | 382.03 | 478.78 | 2.67 / 3.60 |
+| Ceto ublk | 22 MiB | 151.09 | 142.98 | 13.96 / 22.29 |
+| Local OSDs | 157 MiB | 450.92 | 359.55 | 4.10 / 5.66 |
+| Ceto ublk | 157 MiB | 74.74 | 99.20 | 16.86 / 135.56 |
+
+Against the earlier NBD run, Ceto throughput increased by 38%/22% at scale 1 and
+44%/14% at scale 10 (cold/warm). These are separate runs, not an isolated transport
+experiment: the direct baseline also varied, especially scale-1 cold. Matched
+alternating transport controls and upload-off diagnostics are needed before
+attributing the entire difference to sockets.
+
+Ceto phases used 38–43% aggregate CPU busy time, with 22–34% idle and 27–35% IO
+wait; steal was 0.24–0.41%. The additional throughput also raised CPU utilization.
+Aggregate idle capacity does not rule out serialized workers or shared-device
+contention. The local object-store emulator still shares that physical IO path.
+
+Receipt: `artifacts/integration/f7683a7a9a94493799c213c4452452b4/reports/report.json`.
+The report records `frontend: ublk`, actual queue geometry, all SQL settings,
+source hashes and kernel/CPU telemetry. Native library binaries are frozen with
+the fixture source. The original guest is stopped with its dirty identity intact.
+
+### Matched transport control
+
+The same private cache device and Lisp engine ran NBD/ublk/ublk/NBD sequentially,
+with no uploader, one client, aligned O_DIRECT and 1,000 operations per phase.
+These are component controls, not database benchmarks or raw-SSD measurements.
+
+| Frontend / round | Primed reads/s | Read p50 us | Write+flush/s | Write+flush p50 us |
+| --- | ---: | ---: | ---: | ---: |
+| NBD / 0 | 25,374 | 36.2 | 1,358 | 599 |
+| ublk / 1 | 27,853 | 34.7 | 1,141 | 688 |
+| ublk / 2 | 31,582 | 31.3 | 1,404 | 581 |
+| NBD / 3 | 26,253 | 35.9 | 1,418 | 573 |
+
+Read results favor ublk modestly. Write+flush variability exceeds any clear
+frontend gain; the fsync and engine path remain in both cases. This does not
+support attributing all of the PostgreSQL improvement to transport alone.
+
+Receipt: `artifacts/integration/5db21d7732444acfaf439d07c6eb2884/transport-reports-e227a7589a3d4523896256a96f0e1b69/report.json`.

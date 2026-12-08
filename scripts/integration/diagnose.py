@@ -117,17 +117,21 @@ def restore_mode(lab, original, report, mode):
             bench.run(['losetup','--sector-size','4096',device,str(path)])
             assert (Path('/sys/block') / name / 'loop/backing_file').read_text().strip() == str(path)
             lab.loops.append(device)
-        lab.service = bench.Service(lab.root, 'ceto-' + report['attempt'], 1048576, cache_devices, cache_directory=original/'cache')
-        bench.run(['modprobe','nbd','nbds_max=3','max_part=0'])
-        for i in range(3):
-            device='/dev/nbd'+str(i)
-            assert not (Path('/sys/block') / Path(device).name / 'pid').exists()
-            log=(lab.root/f'kernel-nbd-{i}.log').open('w')
-            child=subprocess.Popen(['python3',str(SOURCE/'scripts/integration/kernel-nbd.py'),'--run-id',lab.run_id,
-                                     '--socket',f'/run/ceto/{i}.sock','--device',device],stdout=log,stderr=subprocess.STDOUT)
-            lab.connectors.append(child)
-            bench.wait_for(lambda: (Path('/sys/block')/Path(device).name/'pid').exists(),timeout=30)
-            lab.devices.append(device)
+        if lab.frontend == 'ublk': bench.run(['modprobe','ublk_drv'])
+        lab.service = bench.Service(lab.root, 'ceto-' + report['attempt'], 1048576, cache_devices, cache_directory=original/'cache', frontend=lab.frontend)
+        if lab.frontend == 'ublk':
+            lab.devices = ['/dev/ublkb'+str(i) for i in range(3)]
+        else:
+            bench.run(['modprobe','nbd','nbds_max=3','max_part=0'])
+            for i in range(3):
+                device='/dev/nbd'+str(i)
+                assert not (Path('/sys/block') / Path(device).name / 'pid').exists()
+                log=(lab.root/f'kernel-nbd-{i}.log').open('w')
+                child=subprocess.Popen(['python3',str(SOURCE/'scripts/integration/kernel-nbd.py'),'--run-id',lab.run_id,
+                                         '--socket',f'/run/ceto/{i}.sock','--device',device],stdout=log,stderr=subprocess.STDOUT)
+                lab.connectors.append(child)
+                bench.wait_for(lambda: (Path('/sys/block')/Path(device).name/'pid').exists(),timeout=30)
+                lab.devices.append(device)
         assert lab.service.command('limits 67108864') == 'OK'
     for device in lab.devices:
         (Path('/sys/block')/Path(device).name/'queue/max_sectors_kb').write_text('1024\n')
@@ -150,6 +154,7 @@ def main(args):
                                                'PostgreSQL buffer reads can hit the OS page cache'])
     print('RESULTS '+str(output),flush=True)
     lab=bench.Lab.__new__(bench.Lab)
+    lab.frontend=old.get('frontend','nbd')
     lab.run_id=args.run_id;lab.attempt=args.diagnostic;lab.root=output;lab.images=old['images']
     lab.duration=10;lab.scales=[10];lab.catalog_bytes=1048576;lab.names=[];lab.loops=[];lab.devices=[]
     lab.connectors=[];lab.ceph=None;lab.pg=None;lab.service=None;lab.mode=None

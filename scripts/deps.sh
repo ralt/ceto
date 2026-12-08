@@ -35,6 +35,7 @@ case "$action" in
     install|update)
         "$tool_root/bin/qlot" "$action" --no-cache "$@"
         python3 scripts/patch-deps.py
+        ./scripts/native-build.sh
         ;;
     *) exec "$tool_root/bin/qlot" "$action" "$@" ;;
 esac

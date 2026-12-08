@@ -16,6 +16,8 @@ import re
 from benchmark import guard
 
 parser = argparse.ArgumentParser()
+parser.add_argument('--expected-bytes',type=int,default=8*1024**3)
+parser.add_argument('--expected-sector',type=int,choices=[512,4096],default=4096)
 parser.add_argument('--run-id', required=True)
 parser.add_argument('--socket', required=True)
 parser.add_argument('--device', required=True)
@@ -60,7 +62,7 @@ try:
     minimum = check(block(handle, 0))
     maximum = check(block(handle, 2))
     length = check(size(handle))
-    assert minimum == 4096 and maximum == 1048576 and length == 8 * 1024**3
+    assert minimum == args.expected_sector and maximum == 1048576 and length == args.expected_bytes
     assert check(flush(handle)) == 1
     network = check(socket_fd(handle))
     os.set_blocking(network, True)

@@ -50,7 +50,9 @@ def wait_for(function, timeout=120):
 
 
 class Service:
-    def __init__(self, directory, namespace, catalog_bytes, devices, *, cache_directory=None):
+    def __init__(self, directory, namespace, catalog_bytes, devices, *, cache_directory=None, frontend=None):
+        self.frontend = frontend or os.environ.get('CETO_LAB_FRONTEND','ublk')
+        assert self.frontend in ('ublk','nbd')
         self.log = (directory / 'service.log').open('w')
         cache = cache_directory or directory / 'cache'
         if cache_directory is None:
@@ -66,7 +68,7 @@ class Service:
              '--script', str(SOURCE / 'scripts/integration/ceto-service.lisp')], cwd=SOURCE,
             env={**os.environ, 'CETO_LAB_STATE': str(cache) + '/', 'CETO_LAB_NAMESPACE': namespace,
                  'XDG_CACHE_HOME': '/var/cache/ceto-lisp', 'CETO_LAB_SWANK': '1', 'CETO_LAB_METADATA_BYTES': str(catalog_bytes),
-                 'CETO_LAB_CACHE_DEVICES': ','.join(devices)},
+                 'CETO_LAB_CACHE_DEVICES': ','.join(devices), 'CETO_LAB_FRONTEND': self.frontend},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True, bufsize=1)
         Path('/run/ceto-service.pid').write_text(str(self.proc.pid))
         (directory / 'service.pid').write_text(str(self.proc.pid))
@@ -116,6 +118,7 @@ class Service:
 class Lab:
     def __init__(self, run_id, duration, scales, catalog_bytes):
         guard(run_id)
+        self.frontend = os.environ.get("CETO_LAB_FRONTEND", "ublk")
         self.run_id = run_id
         self.attempt = uuid.uuid4().hex
         self.root = Path('/state/results') / self.attempt
@@ -136,7 +139,7 @@ class Lab:
         self.mode = None
         self.state_directory = None
         self.report = {'run-id': run_id, 'attempt': self.attempt, 'passed': False, 'cases': [],
-                       'storage-format': 2, 'duration-seconds': duration, 'scales': scales, 'images': self.images,
+                       'storage-format': 2, 'frontend': self.frontend, 'duration-seconds': duration, 'scales': scales, 'images': self.images,
                        'catalog-cache-byte-budget-per-osd': catalog_bytes, 'cache-bytes-per-osd': 64 * 1024 * 1024, 'pg-memory-limit': 128 * 1024 * 1024,
                        'resources': {'vcpus': os.cpu_count(), 'memory-mib': 8192, 'accelerator': 'kvm'},
                        'kernel': os.uname().release, 'machine-id': Path('/etc/machine-id').read_text().strip(),
@@ -240,21 +243,27 @@ class Lab:
                 cache_devices.append(device)
             self.report['cache-devices'] = cache_devices
             self.report['cache-device-bytes-per-osd'] = 128 * 1024**2
-            self.service = Service(self.root, namespace, self.catalog_bytes, cache_devices)
-            self.devices = ['/dev/nbd' + str(i) for i in range(3)]
-            run(['modprobe', 'nbd', 'nbds_max=3', 'max_part=0'])
-            for i, device in enumerate(self.devices):
-                assert not Path('/sys/block/' + Path(device).name + '/pid').exists()
-                log = (self.root / f'kernel-nbd-{i}.log').open('w')
-                connector = subprocess.Popen(['python3', str(SOURCE / 'scripts/integration/kernel-nbd.py'),
-                                             '--run-id', self.run_id, '--socket', f'/run/ceto/{i}.sock', '--device', device],
-                                            stdout=log, stderr=subprocess.STDOUT)
-                self.connectors.append(connector)
-                def connected():
-                    assert connector.poll() is None, f'Kernel connector failed; see kernel-nbd-{i}.log'
-                    return Path('/sys/block/' + Path(device).name + '/pid').exists()
-                wait_for(connected, timeout=30)
-                assert int(run(['blockdev', '--getsize64', device])) == 8 * 1024**3
+            if self.frontend == 'ublk': run(['modprobe','ublk_drv'])
+            self.service = Service(self.root, namespace, self.catalog_bytes, cache_devices, frontend=self.frontend)
+            if self.frontend == 'ublk':
+                self.devices = ['/dev/ublkb'+str(i) for i in range(3)]
+                for device in self.devices:
+                    assert int(run(['blockdev','--getsize64',device])) == 8*1024**3
+            else:
+                self.devices = ['/dev/nbd' + str(i) for i in range(3)]
+                run(['modprobe', 'nbd', 'nbds_max=3', 'max_part=0'])
+                for i, device in enumerate(self.devices):
+                    assert not Path('/sys/block/' + Path(device).name + '/pid').exists()
+                    log = (self.root / f'kernel-nbd-{i}.log').open('w')
+                    connector = subprocess.Popen(['python3', str(SOURCE / 'scripts/integration/kernel-nbd.py'),
+                                                 '--run-id', self.run_id, '--socket', f'/run/ceto/{i}.sock', '--device', device],
+                                                stdout=log, stderr=subprocess.STDOUT)
+                    self.connectors.append(connector)
+                    def connected():
+                        assert connector.poll() is None, f'Kernel connector failed; see kernel-nbd-{i}.log'
+                        return Path('/sys/block/' + Path(device).name + '/pid').exists()
+                    wait_for(connected, timeout=30)
+                    assert int(run(['blockdev', '--getsize64', device])) == 8 * 1024**3
         for device in self.devices:
             (Path('/sys/block') / Path(device).name / 'queue/max_sectors_kb').write_text('1024\n')
             (Path('/sys/block') / Path(device).name / 'queue/rotational').write_text('0\n')
@@ -408,8 +417,9 @@ class Lab:
         self.stop_ceph()
         if self.service:
             self.service.drain()
-            for device in self.devices:
-                run(['nbd-client', '-d', device])
+            if self.frontend == 'nbd':
+                for device in self.devices:
+                    run(['nbd-client', '-d', device])
             for connector in self.connectors:
                 assert connector.wait(timeout=10) == 0
             self.connectors = []

@@ -284,3 +284,5 @@ ownership transfer, remote drain, implicit flush, TCP or kernel attachment."
                         :peak-write-bytes (nbd-connection-peak-write-bytes connection)
                         :peak-reads (nbd-connection-peak-read-count connection)
                         :waiting-for-capacity (nbd-connection-waiting-for-capacity connection))))))))
+
+(defmethod notify-block-capacity ((server nbd-server)) (notify-nbd-capacity server))

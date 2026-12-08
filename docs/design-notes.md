@@ -17,7 +17,7 @@ implementation constraints. [Validation](../notes/validation-evidence.md) record
 Unflushed writes may survive a crash. Ceto supplies disk semantics, not an
 application transaction manager; BlueStore handles its own transaction recovery.
 
-The logical sector size is persisted and negotiated through NBD. It is separate
+The logical sector size is persisted and advertised through ublk (or negotiated through the NBD reference frontend). It is separate
 from 64 KiB local slot granularity and remote chunk size. Requests are bounded to
 1 MiB and must fit the volume and negotiated alignment. Unsupported flags and
 malformed requests fail without desynchronizing subsequent commands.
@@ -32,10 +32,10 @@ accepted writes flushable.
 Waiters must have bounded payload reservations. Keep READ and FLUSH available
 while write admission waits. Publication makes slots reusable only after the
 catalog is durable and only for covered sequences; newer writes remain dirty.
-Notify waiting NBD connections when capacity is released or limits change.
+Notify waiting block frontends when capacity is released or limits change.
 
 Physical cache capacity, slot metadata, dirty sectors, read scratch space, active
-upload buffers and NBD queues have independent budgets. Logical volume size
+upload buffers and frontend queues have independent budgets. Logical volume size
 cannot imply a payload-sized RAM allocation. Recovery streams bounded metadata.
 
 ## Ownership and recovery
@@ -75,3 +75,21 @@ bounded counters and synchronized controls; request attempts are observations,
 not provider billing. Keep SDK patches project-local and dependencies locked
 through Qlot. Run harnesses locally, with all kernel/device operations confined
 to the guarded KVM lab.
+
+## Native frontend scheduling
+
+The default Linux frontend uses a pinned libublksrv/liburing bridge, one queue
+and eight fixed request tags. Stable foreign buffers are owned by the queue
+thread; Lisp workers borrow them only until completion. READ, WRITE and FLUSH
+have separate workers. Waiting for write capacity holds one bounded request,
+not an upload backlog. `notify-block-capacity` wakes frontend admission after
+publication or a policy change. More hardware queues are deferred while cache
+updates still serialize in the engine.
+
+The device advertises a volatile write cache, no FUA and no discard. Completed
+writes precede a subsequent flush through the session mutex. Stopping drains
+workers before driver cancellation; foreign buffers outlive every borrower.
+Deletion uses the async kernel command while retaining the exclusive control
+reference, so an open consumer descriptor cannot deadlock teardown. Process
+death fails IO; explicit dead-device cleanup verifies PID death and the exact
+export token. See the [internal concurrency review](../notes/architecture-decisions.md).

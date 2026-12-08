@@ -1,0 +1,5 @@
+# Pinned native dependencies; build inputs only, no global installation.
+ublksrv_revision=4a67931ff8339aa051449f3088acdcf448ac6aa4
+liburing_version=2.9-1
+liburing_dev_sha256=8c01e6ea3f3e83e62c6bc238b94d4f2320781d277afef9c12cb543395b8d1b70
+liburing_runtime_sha256=4b589c00c7a51172aace2cb2fb3d3ff32daf86c644023126dcfcaa840cc941ea

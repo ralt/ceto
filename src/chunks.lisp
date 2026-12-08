@@ -39,7 +39,7 @@
 
 (defun notify-session-capacity (session)
   (let ((servers (sb-thread:with-mutex ((volume-session-mutex session)) (copy-list (volume-session-capacity-servers session)))))
-    (dolist (server servers) (notify-nbd-capacity server))))
+    (dolist (server servers) (notify-block-capacity server))))
 
 (defun chunk-path (backing name)
   (merge-pathnames name (cache-directory (volume-session-cache (chunk-backing-session backing)))))

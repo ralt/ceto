@@ -13,7 +13,13 @@ cost estimates.
 ## Run the persistence tests
 
 Requires Linux, SBCL (tested with 2.5.2), Python 3, Git, curl, tar, sha256sum
-and the system OpenSSL runtime libraries.
+and the system OpenSSL runtime libraries. The native frontend also needs the
+Debian amd64 build tools: C/C++ compilers, make, autoconf, automake, libtool,
+pkg-config, apt-get and dpkg-deb. `scripts/deps.sh install` builds pinned
+libublksrv/liburing and Ceto's bridge under `artifacts/.native/`; it does not
+install system packages. The main ASDF system loads that bridge, including when
+saving an application image. Keep the adjacent shared libraries with the image
+and set `CETO_NATIVE_LIBRARY` when relocating the bridge.
 Dependencies are installed project-locally with Qlot; no global Quicklisp install
 is needed. Docker and a kernel NBD device are not needed.
 
@@ -115,3 +121,28 @@ readable so the preview server can serve CSS copied from private source files.
 For a toolchain update, change `docs/Gemfile`, resolve `docs/Gemfile.lock` with
 Bundler and rebuild locally before committing. The hosted Pages service controls
 its own toolchain; the local lock is for reproducible previews.
+
+## Native Linux block frontend
+
+`start-ublk-server` exports an attached session as `/dev/ublkbN`. It requires
+Linux with `ublk_drv`, io_uring support and permission to create/control devices.
+The local integration lab loads modules only inside its private VM.
+
+```sh
+./scripts/test-ublk.sh --transport
+./scripts/benchmark.sh --duration 30 --scales 1 10 --vcpus 12 --frontend ublk
+```
+
+The first command tests real kernel IO and crash recovery for both sector sizes,
+then runs alternating NBD/ublk component controls. Reports, source snapshots and
+failed fixtures are retained under `artifacts/integration/`. `--fixture PATH`
+resumes a stopped test VM with a new source snapshot and new test directories.
+The PostgreSQL benchmark always starts a fresh VM; `--frontend nbd` selects the
+reference frontend. Run timing workloads sequentially to avoid competing VMs.
+
+Native library updates require stopping exports and restarting the process;
+rebuilding a shared object is not a supported live upgrade. Lisp inspection
+and runtime policy changes remain available through Swank.
+
+See [the internal architecture decision](../notes/architecture-decisions.md) for
+queue budgets, buffer ownership and shutdown rules.

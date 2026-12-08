@@ -34,7 +34,7 @@ def snapshot_source(source, dependency_source=None):
     """Curated, immutable source snapshot; exclude credentials and live data."""
     source.mkdir(parents=True, exist_ok=True)
     paths = set(output(['git', 'ls-files', '-z']).split('\0'))
-    for folder in ['src', 'tests', 'scripts/integration', 'docker/integration']:
+    for folder in ['src', 'tests', 'native', 'scripts/integration', 'docker/integration']:
         paths.update(str(p.relative_to(ROOT)) for p in (ROOT / folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
     for name in paths:
         if not name or not (ROOT / name).is_file():
@@ -42,6 +42,13 @@ def snapshot_source(source, dependency_source=None):
         target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, target)
+    native = ROOT / 'artifacts/.native'
+    if native.is_dir():
+        target = source / 'artifacts/.native'
+        target.mkdir(parents=True, exist_ok=True)
+        for path in native.iterdir():
+            if path.is_file(): shutil.copyfile(path, target / path.name)
+            elif path.name == 'licenses': shutil.copytree(path, target / path.name)
     if dependency_source:
         assert dependency_source.is_dir()
         (source / '.qlot').symlink_to(os.path.relpath(dependency_source, source))
