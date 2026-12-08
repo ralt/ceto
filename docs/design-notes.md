@@ -94,6 +94,20 @@ reference, so an open consumer descriptor cannot deadlock teardown. Process
 death fails IO; explicit dead-device cleanup verifies PID death and the exact
 export token. See the [internal concurrency review](../notes/architecture-decisions.md).
 
+## Disk durability boundary
+
+Ceto advertises a volatile write cache. A completed WRITE makes bytes visible;
+it need not survive power loss. A completed FLUSH persists all prior completed
+writes and their required mappings on the local device. Later writes may be
+included but are not promised until a subsequent flush. Upload completion is
+separate. FUA is not advertised, so Linux uses flush ordering instead.
+
+This follows the consumer boundary in Ceph's
+`src/blk/kernel/KernelDevice.cc`: asynchronous write completion is separated from
+`flush()`, whose mutex serializes flush callers and whose `fdatasync()` makes
+preceding IO stable. Ceto must still persist its own mapping metadata; BlueStore's
+checksums and replication do not excuse acknowledging a flush early.
+
 ## Buffered mappings and concurrent sync
 
 Ordinary WRITE completion has normal volatile write-cache semantics. A changed

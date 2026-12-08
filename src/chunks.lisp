@@ -5,7 +5,7 @@
 (defconstant +maximum-chunk-object+ (+ 1048576 72))
 (defstruct (chunk-backing (:constructor %make-chunk-backing)) session size (catalog-cache (make-catalog-cache)) (catalog-budget (* 16 1024 1024)))
 (defstruct (uploader (:constructor %make-uploader))
-  session concurrency retry-delay thread-list (stopped nil) last-error
+  session concurrency retry-delay (coalesce-delay 0) (coalescing 0) thread-list (stopped nil) last-error
   (published 0) (active 0) (peak 0) (generation 0)
   (slots (make-array +maximum-chunk-workers+ :initial-element nil))
   (mutex (sb-thread:make-mutex :name "chunk uploader lifecycle"))
@@ -298,9 +298,15 @@
           (fail 'capacity-exhausted "Reserve chunk catalog capacity before upload")))
       (persist-prepared-chunk backing slot entry body)
       (boundary :chunk-prepared)
-      (values entry body))))
+      (values entry body t))))
 
-(defun publish-prepared-chunk (backing entry body)
+(defun publish-prepared-chunk (backing entry body &key (reconcile t))
+  ;; Fresh jobs can use the provider's atomic precondition directly. A durable
+  ;; preexisting job may have lost its PUT reply and must reconcile by digest.
+  (unless reconcile
+    (return-from publish-prepared-chunk
+      (object-replace (chunk-store backing) (chunk-key backing (chunk-entry-layout-offset entry))
+                      (entry-token entry) body)))
   (let* ((store (chunk-store backing)) (key (chunk-key backing (chunk-entry-layout-offset entry))))
     (multiple-value-bind (current version) (object-read store key)
       (cond
@@ -311,7 +317,7 @@
 
 (defun %upload-chunk-slot (uploader slot)
   (let* ((session (uploader-session uploader)) (backing (volume-session-chunks session)))
-    (multiple-value-bind (entry body)
+    (multiple-value-bind (entry body fresh)
         (sb-thread:with-mutex ((uploader-operation uploader))
           (multiple-value-bind (head version) (read-volume-head (chunk-store backing) (volume-session-cache session))
             (declare (ignore version))
@@ -321,7 +327,7 @@
           (prepare-chunk uploader slot))
       (unless entry (return-from %upload-chunk-slot nil))
       ;; Disjoint offsets can PUT concurrently. Each fixed slot owns one durable job.
-      (let ((version (publish-prepared-chunk backing entry body)))
+      (let ((version (publish-prepared-chunk backing entry body :reconcile (not fresh))))
         (boundary :chunk-object-replaced)
         (sb-thread:with-mutex ((uploader-operation uploader))
           (let ((current (lookup-chunk backing (chunk-entry-layout-offset entry))))
@@ -367,12 +373,52 @@
     (incf (uploader-generation uploader)) (sb-thread:condition-broadcast (uploader-changed uploader)))
   uploader)
 
+(defun coalescing-pressure (uploader)
+  "Return whether the session is live and a short low-pressure wait is useful."
+  (let* ((session (uploader-session uploader)) (storage (volume-session-storage session)))
+    (sb-thread:with-mutex ((volume-session-mutex session))
+      (if (not (volume-session-active session)) (values nil nil)
+          (sb-thread:with-mutex ((local-storage-mutex storage))
+            (values t
+              (and (not (local-storage-failed storage))
+                   (plusp (local-storage-dirty-slots storage))
+                   (< (local-storage-dirty-slots storage) (max 1 (ceiling (length (local-storage-slots storage)) 4)))
+                   (< (* +cache-block-size+ (local-storage-dirty-slots storage))
+                      (max +cache-block-size+ (ceiling (local-storage-dirty-budget storage) 4)))
+                   (< (local-storage-dirty-sectors storage) (max 1 (ceiling (local-storage-sector-limit storage) 4))))))))))
+(defun wait-for-upload-coalescing (uploader slot)
+  "Wait for a fixed deadline, never a debounce reset by each write. No payloads
+or RAM upload queue are retained. Prepared retries and pressure bypass the wait."
+  (when (or (zerop (uploader-coalesce-delay uploader))
+            (probe-file (chunk-pending-path (volume-session-chunks (uploader-session uploader)) slot)))
+    (return-from wait-for-upload-coalescing t))
+  (let ((deadline (+ (get-internal-real-time)
+                     (ceiling (* internal-time-units-per-second (uploader-coalesce-delay uploader))))))
+    (sb-thread:with-mutex ((uploader-mutex uploader)) (incf (uploader-coalescing uploader)))
+    (unwind-protect
+         (loop
+           (let ((generation (sb-thread:with-mutex ((uploader-mutex uploader))
+                               (when (uploader-stopped uploader) (return nil))
+                               (uploader-generation uploader))))
+             (multiple-value-bind (live wait) (coalescing-pressure uploader)
+               (unless live (return nil))
+               (unless wait (return t)))
+             (let ((remaining (/ (- deadline (get-internal-real-time)) internal-time-units-per-second)))
+               (when (<= remaining 0) (return t))
+               (sb-thread:with-mutex ((uploader-mutex uploader))
+                 (when (uploader-stopped uploader) (return nil))
+                 (when (= generation (uploader-generation uploader))
+                   (sb-thread:condition-wait (uploader-changed uploader) (uploader-mutex uploader)
+                                            :timeout remaining))))))
+      (sb-thread:with-mutex ((uploader-mutex uploader)) (decf (uploader-coalescing uploader))))))
+
 (defun chunk-worker-loop (uploader slot)
   (loop
     (let ((generation (sb-thread:with-mutex ((uploader-mutex uploader))
                         (when (uploader-stopped uploader) (return-from chunk-worker-loop nil))
                         (uploader-generation uploader))) (retry nil) (work nil))
-      (handler-case (setf work (upload-next-chunk uploader slot))
+      (handler-case (when (wait-for-upload-coalescing uploader slot)
+                      (setf work (upload-next-chunk uploader slot)))
         (object-store-error () (setf retry t))
         (capacity-exhausted () (setf retry t))
         (error (e)
@@ -388,15 +434,15 @@
 
 (defvar *chunk-thread-starter* #'sb-thread:make-thread "Test seam for partial worker-start failure.")
 
-(defun start-uploader (session &key (chunk-size (* 256 1024)) (concurrency 2) (retry-delay 5) (background t))
+(defun start-uploader (session &key (chunk-size (* 256 1024)) (concurrency 2) (retry-delay 5) (coalesce-delay 0) (background t))
   "Upload fixed offset chunks with bounded workers and durable per-slot jobs."
   (unless (and (typep chunk-size '(integer 4096 1048576)) (= (logcount chunk-size) 1)
-               (typep concurrency '(integer 1 16)) (typep retry-delay '(real (0) 300))) (error "Invalid chunk uploader budgets"))
+               (typep concurrency '(integer 1 16)) (typep retry-delay '(real (0) 300)) (typep coalesce-delay '(real 0 1))) (error "Invalid chunk uploader budgets"))
   (let ((store (volume-session-store session)))
     (when (or (typep store 'ceto/s3::s3-store) (typep store 'ceto/cloud::http-store))
       (when (> (+ chunk-size 72) (getf (ceto/cloud:store-state store) :body-limit))
         (fail 'capacity-exhausted "Chunk plus framing exceeds provider body budget"))))
-  (let ((uploader (%make-uploader :session session :concurrency concurrency :retry-delay retry-delay)) (registered nil))
+  (let ((uploader (%make-uploader :session session :concurrency concurrency :retry-delay retry-delay :coalesce-delay coalesce-delay)) (registered nil))
     (handler-case
         (progn
           ;; Workers cannot run until all successfully created threads are tracked.
@@ -451,5 +497,6 @@
   (sb-thread:with-mutex ((uploader-mutex uploader))
     (list :stopped (uploader-stopped uploader) :running (some #'sb-thread:thread-alive-p (uploader-thread-list uploader))
           :concurrency (uploader-concurrency uploader) :active (uploader-active uploader) :peak (uploader-peak uploader)
+          :coalesce-delay (uploader-coalesce-delay uploader) :coalescing (uploader-coalescing uploader)
           :published-chunks (uploader-published uploader) :last-error (uploader-last-error uploader)
           :chunk-size (chunk-backing-size (volume-session-chunks (uploader-session uploader))))))

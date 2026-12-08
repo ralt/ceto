@@ -29,9 +29,19 @@ Only active jobs have prepared copies. The backlog lives in cache-slot metadata
 and the publication catalog, not an in-memory upload queue.
 
 Workers select different remote offsets. Their concurrency independently bounds
-active object buffers and prepared disk snapshots. A retry reopens the same job.
+active object buffers and prepared disk snapshots. A retry reopens the same job. Fresh jobs use the provider's conditional PUT
+directly; existing prepared jobs first reconcile any lost response by reading
+and verifying the current object. This avoids an extra full-object GET on each
+normal replacement without changing recovery.
 A remote outage leaves dirty slots pinned; admission eventually waits rather
 than overwriting unpublished bytes or allocating an unbounded queue.
+
+An optional `:coalesce-delay` on `start-uploader` lets low-pressure writes combine
+for a fixed window of zero to one second (default zero). It retains no payloads
+or work queue in RAM. Repeated writes do not extend the deadline. Prepared retries
+skip the window; reaching a quarter of the dirty slot, byte or sector budget
+also bypasses it. The tradeoff is more remote lag in exchange for potentially
+fewer replacements. Local FLUSH remains immediately serviceable and durable.
 
 ## Publication order
 
