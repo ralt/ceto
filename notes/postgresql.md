@@ -1,5 +1,11 @@
 # PostgreSQL engineering notes
 
+After verification, bulky VM disks/cache payloads and source/dependency copies
+were removed at the user's request. The reports, profiles, logs and source hashes
+cited below remain; old VM-resumption instructions describe historical fixtures.
+See `notes/validation-evidence.md` and `artifacts/validation/cleanup.json`.
+
+
 The initial measurements below used one shared 4-vCPU, 8-GiB VM for Ceph,
 PostgreSQL, Ceto and Azurite. They do not isolate storage-engine cost from CPU
 contention. A 12-vCPU rerun with CPU utilization and pressure telemetry follows.
@@ -279,3 +285,77 @@ frontend gain; the fsync and engine path remain in both cases. This does not
 support attributing all of the PostgreSQL improvement to transport alone.
 
 Receipt: `artifacts/integration/5db21d7732444acfaf439d07c6eb2884/transport-reports-e227a7589a3d4523896256a96f0e1b69/report.json`.
+
+### ublk-only diagnostic iterations
+
+The first 200-transaction native diagnostic passed all ten cases, but its primed
+SQL read still made nine GETs and its write controls varied widely. That was not
+a pure local-hit comparison. Receipt:
+`artifacts/integration/f7683a7a9a94493799c213c4452452b4/share/.diagnostics/9b77b03b7c724471bd2e2069a45c40ba/reports/report.json`.
+
+The harness now repeats the eight-region read after another guest OS page-cache
+drop and uses 1,000 transactions per write control. An exploratory 12-case run
+passed while host cleanup regression checks were also active. Its receipt is
+`artifacts/integration/f7683a7a9a94493799c213c4452452b4/share/.diagnostics/1107ebb12c85405b9f287be66102ebfc/reports/report.json`;
+those timings are not the published reference.
+
+A final rerun with agent builds and tests finished passed all **12 cases**, SQL
+balance/history checks, transaction counts and database restarts. It reused the
+original private native VM and cache identity; no copied cache was attached.
+
+| Control | Local OSDs | Ceto ublk |
+| --- | ---: | ---: |
+| Broad SQL ranges, cold (queries/s) | 241.69 | 21.86 |
+| Broad SQL ranges, warm (queries/s) | 689.87 | 35.09 |
+| Hot set, first measured pass (queries/s) | 1,089.23 | 296.86 |
+| Hot set, repeated (queries/s) | 1,270.09 | 1,543.33 |
+| Warm writes (TPS) | 447.65 | 112.43 |
+| Uploads stopped (TPS) | — | 157.80 |
+| Uploads resumed (TPS) | — | 79.17 |
+
+The first hot-set pass made 29 GETs; the repeated pass made **zero GETs and PUTs**,
+with 2,245 PostgreSQL block reads and 58 kernel RBD reads. Its median/p95/p99 query
+latency was 0.50/0.89/2.92 ms. A single prime was insufficient to demonstrate SSD
+hits: a few remaining remote misses dominated total time even though the typical
+query was already fast. Repeating the measured hot set exposed that distinction.
+Different physical IO and short read bursts still prevent a general speedup claim.
+
+The upload-off and resumed write controls had no PostgreSQL or kernel RBD reads;
+the stopped case also made no provider requests. It nevertheless remained below
+the direct path, so socket removal has not eliminated engine/local-IO overhead.
+The ordinary Ceto write control had three PostgreSQL block reads and four kernel
+reads; do not describe all three write cases as read-free.
+
+| Ceto write control | Cache-device syncs | Aggregate session flush-call seconds | CPU busy / idle / IO wait |
+| --- | ---: | ---: | --- |
+| Uploads on | 9,018 | 11.768 | 40.7% / 22.5% / 33.7% |
+| Uploads off | 9,013 | 7.012 | 15.4% / 41.2% / 41.6% |
+| Uploads resumed | 9,211 | 20.156 | 35.2% / 23.5% / 37.7% |
+
+Flush-call time includes lock waits and sums overlapping calls across OSDs; it
+is not pure hardware latency or SQL wall time. This longer diagnostic had
+1.8–3.5% guest steal during writes, above the 30-second matrix's 0.24–0.41%.
+Stopping agent work does not reserve the laptop against other host activity.
+Controls of 1,000 transactions also exercise more accounts than the old
+200-transaction controls; do not treat their TPS differences as a regression
+caused by deleting unused NBD code.
+
+The separate write profile collected 4,024 CPU samples: SHA-256 compression used
+22.3% self time and CRC updates 6.6%; encoding/decoding and buffer copies also
+remain visible. Upload preparation/publication and the emulator share CPU and
+local IO with foreground requests. These samples do not measure mutex wait or
+prove the wall-time gain from any one prospective optimization.
+
+Re-reading BlueStore confirmed its transaction batching, redundant-flush skipping
+and coordination between data flush and BlueFS/RocksDB commit. Ceto runs below
+that work. Its own changed cache still needs a durable flush; removing that flush
+would weaken the consumer's contract. The next performance targets are repeated
+chunk fetch/hash/encode work and serialized cache metadata IO, with equivalent
+crash tests required for any change. No further storage-protocol optimization was
+introduced during this frontend comparison.
+
+Final receipt:
+`artifacts/integration/f7683a7a9a94493799c213c4452452b4/share/.diagnostics/5db41259c7e1427fba8c7bcb34821582/reports/report.json`.
+Profiles, SQL logs, counters and source hashes remain beside the report. NBD
+implementation and comparison harness code were removed after the comparison;
+earlier receipts record historical code and remain evidence, not supported modes.

@@ -1,5 +1,21 @@
 # Validation evidence
 
+## Artifact cleanup after verification
+
+At the user's request, completed test VM disks, copied image archives, base-image
+caches, synthetic device payloads and the obsolete NBD development/runtime cache
+were removed after the final reports were collected. Artifact usage fell from
+183,640,965,120 to about 836,423,680 allocated bytes, freeing **170 GiB**. Required
+native libraries, the Qlot environment, compact reports/logs and source hashes
+remain. `artifacts/validation/cleanup.json` records exact removed paths and all
+14 VM fixture IDs.
+
+Earlier statements that fixtures or source snapshots were retained describe the
+state at test time. Reports and hashes still exist at their recorded paths;
+VM resumption and inspection of old cache payloads are no longer available.
+Reproduce with a fresh VM. No unrelated containers or host resources were removed.
+
+
 ## Native ublk gates: 2026-12-08
 
 Real kernel ublk IO passed with 512-byte and 4 KiB logical sectors. Each sector
@@ -180,3 +196,16 @@ Host workers now have bounded waits accommodating cold library initialization
 and normal Swank process exit. One redundant cold-start crash run was superseded
 by the passing saved-image run before final timing. No host checks/builds run
 concurrently with the final quiet-host SQL diagnostic reference.
+
+## Final ublk-only PostgreSQL diagnostics
+
+All **12 diagnostic cases** passed after the frontend cleanup: broad SQL reads,
+repeated hot-set reads, 1,000-transaction write controls, consistency checks and
+database restart. No agent host builds/tests overlapped the final timing pass.
+The repeated Ceto hot set performed real PostgreSQL and kernel RBD block reads
+with zero object-store requests. The upload-off write control also made zero
+provider requests. Profiles were collected separately from unprofiled results.
+
+Receipt: `artifacts/integration/f7683a7a9a94493799c213c4452452b4/share/.diagnostics/5db41259c7e1427fba8c7bcb34821582/reports/report.json`.
+The longer controls are not directly comparable to old 200-transaction cases;
+see [PostgreSQL findings](postgresql.md) for counts, CPU/steal and remaining costs.

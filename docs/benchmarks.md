@@ -40,22 +40,24 @@ primed hot set after dropping the guest OS page cache.
 
 ## Reference results
 
-Measured on 2026-12-08, with uploads enabled in every Ceto transaction phase.
+Measured on 2026-12-08 using native ublk, with uploads enabled in every Ceto
+transaction phase.
 Each phase lasted 30 seconds; cold runs followed a stack restart and cache reset,
-and warm runs followed immediately. SQL balance/history checks and database
+and warm runs followed immediately. Warm describes the order; it does not
+guarantee that every read hits SSD or that uploads are idle. SQL balance/history checks and database
 restart checks passed for all four cases. Throughput is shown in transactions
 per second (TPS).
 
 | Database | Phase | Local OSDs | Ceto |
 | --- | --- | ---: | ---: |
-| 22 MiB | Cold | 314 | 110 |
-| 22 MiB | Warm | 445 | 117 |
-| 157 MiB | Cold | 457 | 52 |
-| 157 MiB | Warm | 346 | 87 |
+| 22 MiB | Cold | 382 | 151 |
+| 22 MiB | Warm | 479 | 143 |
+| 157 MiB | Cold | 451 | 75 |
+| 157 MiB | Warm | 360 | 99 |
 
-Warm p95 transaction latency was 3.4 ms and 4.5 ms on local OSD disks, versus
-27 ms and 29 ms with Ceto, for the smaller and larger databases respectively.
-The larger Ceto workload also had longer tail latency: warm p99 was 170 ms.
+Warm p95 transaction latency was 2.7 ms and 4.1 ms on local OSD disks, versus
+14 ms and 17 ms with Ceto, for the smaller and larger databases respectively.
+The larger Ceto workload also had longer tail latency: warm p99 was 136 ms.
 
 These results describe the current implementation in a small-cache lab. They
 are not a fixed slowdown ratio for other workloads. Both paths retain BlueStore
@@ -66,19 +68,21 @@ work beneath that stack.
 
 A separate test runs 200 seeded range-aggregate queries with the same database
 and cache budgets. Both paths record PostgreSQL buffer misses and kernel RBD
-reads. The primed case uses a smaller eight-region hot set, then drops the guest
-OS page cache before timing. Throughput below is queries per second.
+reads. The cached case uses a smaller eight-region hot set, repeats those queries,
+then drops the guest OS page cache before timing. Throughput below is queries
+per second.
 
 | Read workload | Local OSDs | Ceto |
 | --- | ---: | ---: |
-| Broad ranges, cold | 249 | 9 |
-| Broad ranges, warm | 718 | 42 |
-| Primed hot set | 1,072 | 1,201 |
+| Broad ranges, cold | 242 | 22 |
+| Broad ranges, warm | 690 | 35 |
+| Cached hot set | 1,270 | 1,543 |
 
 The broad workload fetches data beyond the local cache and has much longer
-latency tails. Primed does not mean every read hits SSD: Ceto still fetched two
-remote objects in that case. These short samples perform different physical IO
-and do not establish a general performance advantage for either local path.
+latency tails. The cached hot-set measurement made no object-storage requests;
+PostgreSQL and RBD counters confirmed block reads in both modes. Its Ceto p95
+query latency was 0.9 ms. These short samples perform different physical IO and
+do not establish a general performance advantage for either local path.
 
 ### Reference configuration
 
@@ -93,8 +97,8 @@ and do not establish a general performance advantage for either local path.
 - Azurite supplied the object-store API. The emulator and all VM disks shared
   the same physical host and storage.
 
-Ceto phases averaged 31–34% guest CPU busy time and 32–47% idle time, with under
-0.25% steal time. CPU was available during these measurements; local IO was
+Ceto phases averaged 38–43% guest CPU busy time and 22–34% idle time, with under
+0.42% steal time. CPU was available during these measurements; local IO was
 still shared by the database, OSDs, cache and object-store emulator. A cloud
 object store would change that resource-sharing pattern as well as network
 latency and service limits.
