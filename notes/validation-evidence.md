@@ -61,7 +61,7 @@ aggregate CPU headroom; shared local IO remains part of the test conditions.
 - Matrix: `artifacts/integration/4a0888abdaaf4e489eac6f65d0fd6a7b/reports/report.json`
 - Diagnostics: `artifacts/integration/4a0888abdaaf4e489eac6f65d0fd6a7b/share/.diagnostics/0e39c4a2b5a4469fa81ff0888bca83cc/reports/report.json`
 
-See [engineering notes](postgresql.md) for the controls and resource counters,
+See [archived NBD findings](postgresql-nbd-history.md) for the controls and resource counters,
 and [public benchmark guidance](../docs/benchmarks.md) for the reference workload.
 The original four-vCPU run and earlier engine test receipts follow.
 
@@ -153,8 +153,8 @@ Receipts:
 - `artifacts/integration/ddd579540392474db4b00d2cb42db9e4/reports/report.json`
 - `artifacts/integration/ddd579540392474db4b00d2cb42db9e4/share/.diagnostics/4ebd9e5731ea4a218628835a17a154c7/reports/report.json`
 
-See [the lab](../docs/integration.md) and [findings](postgresql.md) for settings,
-latency, block-read evidence, profiles and remaining costs.
+See [archived NBD findings](postgresql-nbd-history.md) for the settings, latency,
+block-read evidence, profiles and costs measured in those runs.
 
 ## SBCL service evaluation
 

@@ -261,4 +261,3 @@ frontend gain; the fsync and engine path remain in both cases. This does not
 support attributing all of the PostgreSQL improvement to transport alone.
 
 Receipt: `artifacts/integration/5db21d7732444acfaf439d07c6eb2884/transport-reports-e227a7589a3d4523896256a96f0e1b69/report.json`.
-
