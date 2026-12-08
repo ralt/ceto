@@ -5,7 +5,8 @@
 The Linux frontend now uses ublk, with Ceto's engine and live operational state
 remaining in SBCL. The integration lab and runtime use ublk exclusively. The NBD implementation,
 wire codecs, APIs, compatibility branches and harness were removed after the
-comparison. Earlier measurements and their source snapshots remain evidence.
+comparison. Earlier reports and source hashes remain evidence; bulky source snapshots and
+VM disks were removed after verification. See [the cleanup record](validation-evidence.md#artifact-cleanup-after-verification).
 
 This changes the earlier decision to retain NBD: the user chose to accept a small
 native bridge to remove the socket transport. Performance is measured separately;
