@@ -226,3 +226,28 @@ one-entry mapping-cache eviction, and old-snapshot/newer-write protection.
 
 These are correctness gates, not a claim of production readiness or a quantified
 performance improvement. Write-only concurrency sweeps are recorded separately.
+
+## Conditional upload and bounded coalescing gates
+
+Fresh prepared jobs now use conditional PUT directly, avoiding a redundant
+full-object GET. Retried jobs retain lost-response reconciliation. An optional
+fixed coalescing window combines low-pressure writes; pressure and prepared
+retries bypass it. It keeps no payload backlog in RAM and does not delay local
+FLUSH acknowledgement.
+
+- 1,797 local checks and eight process-kill cases passed; receipt: `artifacts/crash/04d0ac4a58a54b2a8586ea60fa594489/report.json`.
+- S3 83 checks passed: `artifacts/s3/90eb468e105d444d96c73dba296209c2/report.json`.
+- Azure 80 and GCS 88 checks, with six publication SIGKILL cases each, passed: `artifacts/cloud/19e6956cea5f4c029ad6ac2871f4d4c9/{azure,gcs}/report.json`.
+- The added request-count assertions verify no pre-PUT chunk GET for a fresh job, one reconciliation GET after a lost response, and one merge GET for an existing object's normal replacement. The background coalescing test verifies hot overwrites combine, remain locally flushable, and pressure bypasses the window.
+
+The current uploader sweep passed all 16 timed phases and both SQL/restart cases:
+`artifacts/integration/95c8324eeca24e1995865e658e7f350d/share/.diagnostics/03ab62a20f554f93a4c9551c23c6094e/reports/report.json`.
+The preceding mapping/concurrency sweep passed its 25 timed phases and both
+SQL/restart cases in the same fixture (diagnostic `cb63878f01104fa4946780819c38b841`).
+
+After collecting these reports, user-requested cleanup removed completed VM
+disks, source snapshots, cached VM images and synthetic payloads. About 40.5 GiB
+was freed, leaving about 1 GiB of artifacts. Compact reports, source hashes and
+logs remain; those old fixtures can no longer resume. Receipt:
+`artifacts/validation/cleanup-write-20261208.json`. The fixture for the failed
+coalescing-test macro assertion was retained.

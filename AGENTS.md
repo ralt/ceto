@@ -39,7 +39,9 @@ Read `docs/architecture.md` and `README.md`. Consult
   Build pinned project-local native dependencies with `scripts/native-build.sh`.
 - SBCL's bundled `sb-bsd-sockets` supplies Swank administration sockets; block IO
   uses ublk. Do not retain a second block frontend or compatibility layer.
-- Match LOCAL-DISK durability. Flush the local cache block device; upload asynchronously.
+- Match the normal disk contract used by BlueStore: ordinary WRITE completion
+  may be volatile; a completed FLUSH must persist preceding writes and required
+  local mappings. Flush the local cache block device; upload asynchronously.
 - Do not build a second replication system in Ceto. Redundancy and disk-loss
   recovery belong to the consumer, initially Ceph.
 - Losing a dirty cache must fail attachment, never silently roll the OSD back

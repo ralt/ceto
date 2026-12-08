@@ -5,16 +5,109 @@ modification epochs fenced by upload snapshots, and device sync outside the
 foreground update locks. Ordinary WRITE completion may be volatile; a completed
 FLUSH still persists its captured frontier. The payload read path is unchanged.
 
-The full-stack reference below predates these write optimizations. New write-only
-concurrency measurements are in progress and will replace that reference once
-validated. The first mapping-cache/worker sweep passed all SQL checks; its receipt
-is `artifacts/integration/95c8324eeca24e1995865e658e7f350d/reports/report.json`.
-It showed that more clients/uploaders do not uniformly help and that the
-single-branch SQL mix has an application-level contention ceiling. The next
-sweep uses ten branches and an explicitly bounded hot account range.
+The full-stack reference below predates these write optimizations. Current
+write-only sweeps retain SQL balance/history and restart checks, as well as a
+remote drain after each phase. The measured transaction rate and the rate
+including that drain are recorded separately so unfinished upload work cannot
+be mistaken for sustainable throughput.
+
+## Write concurrency and metadata buffering
+
+The first sweep used the original 22 MiB, one-branch database. More clients did
+not reliably help either path: the SQL branch/teller updates contend even when
+the storage path has room. Receipt:
+`artifacts/integration/95c8324eeca24e1995865e658e7f350d/reports/report.json`.
+
+A second sweep used ten branches and 100 tellers in a 157 MiB database, restricting
+account selection to 100,000 rows with the same Zipf locality. This retains the
+complete transaction while controlling the active account set. It is a different
+workload from both the earlier one-branch test and the full-million-account
+reference below. Each measured phase lasted 20 seconds, following a five-second
+warmup when changing configurations. Both cases passed SQL integrity and restart
+checks. Receipt:
+`artifacts/integration/95c8324eeca24e1995865e658e7f350d/share/.diagnostics/cb63878f01104fa4946780819c38b841/reports/report.json`.
+
+| Configuration | Clients | TPS | TPS including final drain |
+| --- | ---: | ---: | ---: |
+| One writer, queue 8, no mapping buffer | 1 | 103.1 | 83.8 |
+| One writer, queue 8, 512 mapping entries | 1 | 114.3 | 105.8 |
+| One writer, queue 8, no mapping buffer | 4 | 171.4 | 138.8 |
+| One writer, queue 8, 512 mapping entries | 4 | 202.6 | 179.1 |
+| One writer, queue 8, no mapping buffer | 8 | 208.4 | 169.3 |
+| One writer, queue 8, 512 mapping entries | 8 | 282.6 | 244.3 |
+| One writer, queue 32, 512 mapping entries | 8 | 267.7 | 204.0 |
+| Four writers, queue 32, 512 mapping entries | 8 | 270.5 | 233.7 |
+
+These rows use two upload workers. With four write workers and four SQL clients,
+one/two/four uploaders measured 228.2/150.5/186.3 TPS respectively, and
+177.8/127.3/176.7 TPS including their drain. This does not support increasing the
+upload or write worker defaults. Direct OSD repetitions varied substantially:
+one client 356.5 then 181.3 TPS, four clients 432.5 then 298.6, eight clients
+515.0 then 419.3. Configuration order and short phases limit causal comparisons.
+
+The 512-entry, one-writer, four-client phase had p95 25.2 ms and p99 39.1 ms.
+Guest CPU was 34.3% busy, 22.3% idle and 42.5% IO wait, with 0.87% steal.
+The provider transferred about 1.16 GB down and 0.60 GB up during that phase;
+foreground throughput still competes with publication on the same host disk.
+Its separate Swank CPU sample attributed 21.6% self time to SHA-256 compression
+and 7.0% to CRC32 updates. These observations motivate reducing duplicate remote
+reads and batching hot overwrites before considering additional concurrency.
+
+## Conditional PUT and upload batching
+
+The next sweep removed the redundant full-object pre-PUT GET and tested fixed
+low-pressure coalescing windows. It used the same ten-branch, 100,000-account
+hot-range SQL shape, 20-second phases, one write worker, queue depth eight and
+512 mapping entries. Both cases passed all SQL and restart checks. Receipt:
+`artifacts/integration/95c8324eeca24e1995865e658e7f350d/share/.diagnostics/03ab62a20f554f93a4c9551c23c6094e/reports/report.json`.
+
+| Upload workers | Window ms | Clients | TPS | TPS including drain | PUTs per 1,000 transactions |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 0 | 4 | 238.7 | 157.6 | 173.5 |
+| 2 | 0 | 8 | 306.8 | 225.2 | 123.2 |
+| 2 | 100 | 4 | 245.4 | 187.1 | 123.4 |
+| 2 | 100 | 8 | 300.1 | 233.2 | 92.1 |
+| 2 | 250 | 4 | 301.1 | 217.6 | 68.7 |
+| 2 | 250 | 8 | 378.1 | 234.6 | 63.3 |
+| 1 | 100 | 4 | 296.2 | 178.3 | 69.1 |
+| 1 | 100 | 8 | 413.5 | 273.5 | 47.5 |
+| 4 | 100 | 4 | 207.5 | 196.6 | 120.8 |
+| 4 | 100 | 8 | 348.5 | 301.5 | 81.7 |
+| 2 | 0, repeated | 4 | 216.6 | 182.4 | 129.9 |
+| 2 | 0, repeated | 8 | 324.3 | 292.7 | 86.3 |
+
+Request counts include each phase's final drain and use that phase's transactions
+as the denominator. The 250 ms window reduced PUTs per transaction by 47–60% at
+four clients and 27–49% at eight, compared with the immediate-upload repetitions.
+It improved foreground TPS but not consistently throughput including deferred
+work: eight-client drain-amortized TPS was 234.6 versus immediate 225.2/292.7.
+One uploader had the best foreground eight-client result, while four uploaders
+had the best drain-amortized result. There is no single concurrency winner.
+Keep one write worker, queue eight and two upload workers as defaults. Keep the
+batching delay optional (zero by default). The 512-entry mapping buffer is an
+explicit benchmark setting; the runtime default remains 128.
+
+Direct OSD controls measured 669.4/455.9 TPS with four clients and 727.5/215.8
+with eight. The slow eight-client direct phase was only 4.8% CPU busy and 63.0%
+idle, versus 14.3% busy/59.2% idle in the fast phase; IO wait rose from 25.9% to
+32.0%. This rules out aggregate CPU exhaustion in those samples, but does not
+identify the storage-latency source. Do not assign all between-run gains to the
+code change. Longer randomized repetitions on controlled storage remain needed.
+
+The 250 ms Ceto phases had p95/p99 28.9/55.8 ms (four clients) and
+49.7/97.7 ms (eight). Guest IO wait was 44–46% and CPU busy 27–28%. Reducing
+publication churn helps request/transfer cost; the remaining write path still
+adds request handoffs, buffered local IO and metadata work below BlueStore.
+Persisting prepared replacements also competes for local storage. Dropping those
+receipts or their payloads requires a separate lost-response/recovery design;
+a volatile ordinary WRITE does not make an ambiguous remote PUT safe to forget.
 
 Retired frontend measurements are kept separately in
 [historical NBD comparisons](postgresql-nbd-history.md).
+
+The completed benchmark fixtures have since been cleaned at the user's request.
+The reports and frozen source hashes remain; rerunning now requires a new VM.
+See `artifacts/validation/cleanup-write-20261208.json`.
 
 ## Current IO path and remaining write costs
 

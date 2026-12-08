@@ -76,7 +76,8 @@ Session state includes device slots, dirty slots/sectors/bytes and admission
 limits, accepted/flushed sequences, actual device flushes and redundant flushes,
 cache counters and failure status. These describe local state, not remote stored
 bytes. Inspect `(ceto:uploader-state *uploader*)` for configured workers,
-active/peak slots, completed publications and the last error type. See
+active/peak slots, completed publications, the optional `:coalesce-delay`,
+currently coalescing workers and the last error type. See
 [offset-based chunks](chunks.md). ublk state includes the device path, instance token, queue depth,
 maximum request size, foreign-buffer budget, shutdown phase and last IO error. Store state includes transfer limits
 and active/peak transfers.

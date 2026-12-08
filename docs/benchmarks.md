@@ -32,41 +32,45 @@ The local benchmark runs PostgreSQL through ext4 and replicated Ceph RBD. It
 compares three ordinary BlueStore OSD disks with three Ceto-backed OSD disks.
 Both modes retain Ceph replication and PostgreSQL durability settings.
 
-The workload is a seeded TPC-B-style SQL transaction with Zipf locality and one
-client. It is not a certified TPC result. A smaller database fits below the
-64 MiB payload cache per OSD; a larger database exceeds that size. Separate SQL
-range queries exercise reads through PostgreSQL and kernel RBD, including a
-primed hot set after dropping the guest OS page cache.
+The write workload is a seeded TPC-B-style SQL transaction with Zipf locality.
+It is not a certified TPC result. A 157 MiB database has ten branches and
+100 tellers; account accesses select from 100,000 rows, so the active account
+range is smaller than the full database. Tests use four and eight SQL clients.
+Database size alone does not establish how much of the working set fits in cache.
 
-## Reference results
+## Write reference results
 
 Measured on 2026-12-08 using native ublk, with uploads enabled in every Ceto
-transaction phase.
-Each phase lasted 30 seconds; cold runs followed a stack restart and cache reset,
-and warm runs followed immediately. Warm describes the order; it does not
-guarantee that every read hits SSD or that uploads are idle. SQL balance/history checks and database
-restart checks passed for all four cases. Throughput is shown in transactions
-per second (TPS).
+phase. Each measured phase lasted 20 seconds. SQL balance/history checks and
+database restart checks passed in both modes. Throughput is transactions per
+second (TPS); ranges show repeated measurements of the same configuration.
 
-| Database | Phase | Local OSDs | Ceto |
-| --- | --- | ---: | ---: |
-| 22 MiB | Cold | 382 | 151 |
-| 22 MiB | Warm | 479 | 143 |
-| 157 MiB | Cold | 451 | 75 |
-| 157 MiB | Warm | 360 | 99 |
+| Clients | Local OSDs | Ceto, immediate | Ceto, 250 ms |
+| --- | ---: | ---: | ---: |
+| 4 | 456–669 | 217–239 | 301 |
+| 8 | 216–727 | 307–324 | 378 |
 
-Warm p95 transaction latency was 2.7 ms and 4.1 ms on local OSD disks, versus
-14 ms and 17 ms with Ceto, for the smaller and larger databases respectively.
-The larger Ceto workload also had longer tail latency: warm p99 was 136 ms.
+A short upload window lets repeated writes combine before replacing remote
+objects. It does not delay a local flush. In these samples, the 250 ms window
+reduced PUT requests per transaction by roughly 47–60% with four clients and
+27–49% with eight. Its p95 transaction latency was 29 ms and 50 ms respectively.
 
-These results describe the current implementation in a small-cache lab. They
-are not a fixed slowdown ratio for other workloads. Both paths retain BlueStore
-and replicated RBD; Ceto adds a cache, block-device service and background upload
-work beneath that stack.
+Foreground TPS does not include the time needed to finish outstanding uploads.
+Including that final drain, the four-client Ceto results were 158–182 TPS for
+immediate uploads and 218 TPS with the window. Eight-client results were
+225–293 TPS and 235 TPS respectively. Batching therefore did not consistently
+improve throughput including all deferred work. It remains optional, disabled by
+default. More upload workers also trade foreground latency against drain time.
+
+The direct-disk repetitions varied substantially despite ample idle CPU. These
+short, sequential measurements on shared storage do not establish a fixed
+slowdown ratio, sustainable throughput, or a production sizing recommendation.
+They show that writes still have a substantial cost beneath BlueStore even when
+active data benefits from the local cache.
 
 ### SQL read queries
 
-A separate test runs 200 seeded range-aggregate queries with the same database
+A separate read reference runs 200 seeded range-aggregate queries with the same database
 and cache budgets. Both paths record PostgreSQL buffer misses and kernel RBD
 reads. The cached case uses a smaller eight-region hot set, repeats those queries,
 then drops the guest OS page cache before timing. Throughput below is queries
@@ -90,18 +94,19 @@ do not establish a general performance advantage for either local path.
   with 8 physical cores and 16 hardware threads.
 - Ceph 19.2.3, three 8 GiB BlueStore OSD disks, replicated RBD with three copies.
 - **64 MiB payload cache per Ceto OSD**, separate bounded metadata caches,
-  1 MiB remote objects and two upload workers per OSD.
-- PostgreSQL 16, 4 MiB shared buffers, a 128 MiB container memory limit, one
-  client and Zipf locality. Fsync, synchronous commit, full-page writes and
+  1 MiB remote objects and two upload workers per OSD. Write measurements
+  used a 512-entry mapping buffer, one write worker and an eight-request queue.
+- PostgreSQL 16, 4 MiB shared buffers, a 128 MiB container memory limit, Zipf locality. Write phases used four/eight
+  clients; the separate read reference used one. Fsync, synchronous commit, full-page writes and
   data checksums were enabled.
 - Azurite supplied the object-store API. The emulator and all VM disks shared
   the same physical host and storage.
 
-Ceto phases averaged 38–43% guest CPU busy time and 22–34% idle time, with under
-0.42% steal time. CPU was available during these measurements; local IO was
-still shared by the database, OSDs, cache and object-store emulator. A cloud
-object store would change that resource-sharing pattern as well as network
-latency and service limits.
+The Ceto write phases shown above averaged 27–37% guest CPU busy time and
+19–27% idle time, with under 1.1% steal time. IO wait was 43–46%. CPU was
+available, while the database, OSDs, cache and object-store emulator shared local
+storage. A cloud object store would change that resource-sharing pattern as well
+as network latency and service limits.
 
 ## Applying a benchmark to your workload
 
