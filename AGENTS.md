@@ -1,8 +1,8 @@
 # Project context
 
 Read `docs/architecture.md` and `README.md`. Consult
-`docs/design-notes.md` when implementing a protocol and `docs/validation.md` for
-actual evidence.
+`docs/design-notes.md` when implementing a protocol and
+`notes/validation-evidence.md` for actual evidence.
 
 - Preserve Ceph RBD features and replication; work outside the Ceph source tree.
 - Optimize for Ceph BlueStore as the primary consumer. General-purpose support

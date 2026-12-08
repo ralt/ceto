@@ -190,3 +190,43 @@ All SQL consistency and restart checks passed. Receipt:
 `artifacts/integration/4a0888abdaaf4e489eac6f65d0fd6a7b/reports/report.json`.
 The fixture also contains host and guest vmstat samples and immutable source
 hashes. The full read/write diagnostic rerun uses the original private VM.
+
+### Matching 12-vCPU diagnostics
+
+All ten diagnostic cases passed, including database integrity and restart checks.
+The warm write controls all had zero PostgreSQL block reads and zero kernel RBD
+reads. The stopped-upload control made zero provider GETs or PUTs.
+
+| Write control | TPS | CPU busy / idle / IO wait | Device syncs | Aggregate session flush-call seconds |
+| --- | ---: | --- | ---: | ---: |
+| direct-writes | 630.56 | 9.9% / 70.0% / 20.1% | not collected | not collected |
+| ceto-writes | 116.00 | 29.4% / 34.3% / 36.2% | 1812 | 3.368 |
+| ceto-writes-upload-off | 290.12 | 13.0% / 57.3% / 29.6% | 1800 | 0.960 |
+| ceto-writes-upload-on-warm | 118.08 | 30.0% / 32.6% / 37.2% | 1800 | 3.296 |
+
+The stopped and resumed controls each performed 1,800 cache-device syncs for
+200 SQL transactions. Aggregate session flush-call time increased from 0.96 s
+to 3.296 s when uploads resumed, about 3.4×, despite aggregate CPU headroom.
+Those times sum concurrent calls across three OSDs and include lock waits; they
+are not SQL wall time or pure device-service latency. Upload count, shared IO
+and snapshot locks have not been independently varied, so this does not isolate
+the exact contribution of each.
+
+The upload-off gap remains real: about 290 TPS versus 631 direct. The current
+Ceto path adds per-request socket/worker overhead, payload copies, a serialized
+cursor, and read/checksum/decode/rewrite of each touched 4-KiB mapping record.
+The standalone file component measured 0.46 ms versus 0.30 ms direct for a 4-KiB
+write and flush. Small costs repeat across several BlueStore operations per SQL
+commit; the component does not quantify each one's share of the whole gap.
+
+Primed SQL reads reached 1,201 queries/sec for Ceto and 1,072 direct. Ceto fetched
+two objects and did no PUTs. Broad cold/warm reads were 9/42 queries/sec for Ceto
+and 249/718 direct. Short measurements and unequal physical IO do not establish
+a pure local-hit speedup. Remote misses and publication interference remain in
+the broad cases.
+
+Diagnostic receipt:
+`artifacts/integration/4a0888abdaaf4e489eac6f65d0fd6a7b/share/.diagnostics/0e39c4a2b5a4469fa81ff0888bca83cc/reports/report.json`.
+The directory contains SQL logs, source hashes and separate profiles. CPU
+telemetry and all original fixture state are retained. The VM is stopped after
+collecting the reports.

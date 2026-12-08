@@ -3,7 +3,7 @@
 # Protocol design notes
 
 [The architecture](architecture.md) explains the choices; these are their
-implementation constraints. [Validation](validation.md) records actual evidence.
+implementation constraints. [Validation](../notes/validation-evidence.md) records actual evidence.
 
 ## Block-device semantics
 

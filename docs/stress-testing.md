@@ -6,7 +6,7 @@ These tests currently exercise real RBD and BlueStore on sparse files. They are
 the regression baseline for plugging ceto in later. They do not yet test
 NBD, object-backed volumes, or independent-machine loss. The separate
 `./scripts/test-lisp.sh` suite now exercises the local persistence library;
-see [its protocol and limits](persistence.md) and [recorded evidence](validation.md).
+see [its protocol and limits](persistence.md) and [recorded evidence](../notes/validation-evidence.md).
 
 ## Random I/O with an integrity oracle
 

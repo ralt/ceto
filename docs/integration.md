@@ -117,7 +117,7 @@ OSD, while Ceph stores three replicas and adds its own metadata and write traffi
 Azurite on the same VM does not reproduce WAN latency, cloud throttling, billing
 or remote failure modes. The three logical Ceph hosts share one physical machine.
 Orderly database restart checks do not prove power-loss or machine-loss recovery.
-See [validation](validation.md) for measured runs and retained evidence.
+See [validation](../notes/validation-evidence.md) for measured runs and retained evidence.
 
 The harness uses [libnbd](https://libguestfs.org/libnbd.3.html) to negotiate block
 constraints, then passes the connected socket to the Linux NBD driver; Python

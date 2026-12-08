@@ -1,5 +1,20 @@
 # Validation evidence
 
+## Latest Ceph/PostgreSQL run: 2026-12-08
+
+All four 30-second transaction cases and all ten diagnostic cases passed with
+12 vCPUs and unchanged 8 GiB RAM and cache budgets. SQL consistency and restart
+checks passed in both modes. CPU utilization and pressure counters establish
+aggregate CPU headroom; shared local IO remains part of the test conditions.
+
+- Matrix: `artifacts/integration/4a0888abdaaf4e489eac6f65d0fd6a7b/reports/report.json`
+- Diagnostics: `artifacts/integration/4a0888abdaaf4e489eac6f65d0fd6a7b/share/.diagnostics/0e39c4a2b5a4469fa81ff0888bca83cc/reports/report.json`
+
+See [engineering notes](postgresql.md) for the controls and resource counters,
+and [public benchmark guidance](../docs/benchmarks.md) for the reference workload.
+The original four-vCPU run and earlier engine test receipts follow.
+
+
 The current storage format writes directly into an SSD block-device cache.
 It has no payload journal, commit log or legacy-format compatibility layer.
 Checks below ran locally on 2026-12-07 using SBCL 2.5.2 and the locked Qlot environment.

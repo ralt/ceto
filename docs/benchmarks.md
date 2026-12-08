@@ -62,6 +62,24 @@ are not a fixed slowdown ratio for other workloads. Both paths retain BlueStore
 and replicated RBD; Ceto adds a cache, block-device service and background upload
 work beneath that stack.
 
+### SQL read queries
+
+A separate test runs 200 seeded range-aggregate queries with the same database
+and cache budgets. Both paths record PostgreSQL buffer misses and kernel RBD
+reads. The primed case uses a smaller eight-region hot set, then drops the guest
+OS page cache before timing. Throughput below is queries per second.
+
+| Read workload | Local OSDs | Ceto |
+| --- | ---: | ---: |
+| Broad ranges, cold | 249 | 9 |
+| Broad ranges, warm | 718 | 42 |
+| Primed hot set | 1,072 | 1,201 |
+
+The broad workload fetches data beyond the local cache and has much longer
+latency tails. Primed does not mean every read hits SSD: Ceto still fetched two
+remote objects in that case. These short samples perform different physical IO
+and do not establish a general performance advantage for either local path.
+
 ### Reference configuration
 
 - One KVM guest with **12 vCPUs and 8 GiB RAM**, on an AMD Ryzen 7 7840U host

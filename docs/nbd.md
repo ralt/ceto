@@ -97,4 +97,4 @@ byte models, worker logs and reports remain under `artifacts/nbd/`, including fa
 runs. Each worker uses a uniquely owned private temporary socket directory; cleanup
 is scoped to those exact paths. SIGKILL recovery imports a saved remote-head oracle
 into the memory backend, not a cloud provider. No kernel module, host block device,
-filesystem mount, Docker container or Ceph OSD is involved. See [validation](validation.md).
+filesystem mount, Docker container or Ceph OSD is involved. See [validation](../notes/validation-evidence.md).

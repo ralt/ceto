@@ -139,4 +139,4 @@ as egress: routing and provider policy determine that. Logical disk size and
 local cache size are not remote stored bytes.
 
 The current storage implementation and test evidence are described in
-[S3 primitives](s3.md) and [validation](validation.md).
+[S3 primitives](s3.md) and [validation](../notes/validation-evidence.md).

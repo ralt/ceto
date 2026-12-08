@@ -82,7 +82,7 @@ Ceto remote recovery or durable provider publication is implemented by this prob
 cl-base64 for Azure authentication and approved YASON for GCS JSON metadata.
 The main ASDF runtime loads them all. Azure uses ETags; GCS uses native generation
 preconditions through its JSON API. Local emulator/fault/TLS tests are recorded
-in [validation](validation.md#azure-and-gcs-adapters). The survey below explains
+in [validation](../notes/validation-evidence.md#azure-and-gcs-adapters). The survey below explains
 why the older full SDK candidates were not adopted.
 
 The source survey found [cl-azure](https://github.com/RobBlackwell/cl-azure), whose
@@ -126,6 +126,6 @@ AWS authentication or authorization evidence.
 
 Successful fixture IDs were cleaned. Earlier failed fixtures and logs are
 retained locally. The original evaluation did not change application code or dependencies. The
-subsequent [adapter validation](validation.md#s3-adapter) covers the adopted SDK
+subsequent [adapter validation](../notes/validation-evidence.md#s3-adapter) covers the adopted SDK
 and Ceto integration.
 No live cloud, Ceph, kernel-device or storage-engine performance test was performed.

@@ -36,7 +36,7 @@ or physical machine-loss test was performed.
 
 The table records the pinned reviews above, not implementations of equal
 maturity. Current Ceto uses a native NBD service and a direct block-device cache;
-[validation](validation.md) describes the tested boundaries. Ceto protects its own
+[validation](../notes/validation-evidence.md) describes the tested boundaries. Ceto protects its own
 mapping metadata and delegates live payload integrity to BlueStore.
 
 ## s3backer
