@@ -38,9 +38,48 @@ client. It is not a certified TPC result. A smaller database fits below the
 range queries exercise reads through PostgreSQL and kernel RBD, including a
 primed hot set after dropping the guest OS page cache.
 
-This is a shared-host lab with a local object-store emulator. Its measurements
-illustrate that workload and configuration, rather than a universal speed rating.
-Read the hardware, cache budgets and workload settings alongside the results.
+## Reference results
+
+Measured on 2026-12-08, with uploads enabled in every Ceto transaction phase.
+Each phase lasted 30 seconds; cold runs followed a stack restart and cache reset,
+and warm runs followed immediately. SQL balance/history checks and database
+restart checks passed for all four cases. Throughput is shown in transactions
+per second (TPS).
+
+| Database | Phase | Local OSDs | Ceto |
+| --- | --- | ---: | ---: |
+| 22 MiB | Cold | 314 | 110 |
+| 22 MiB | Warm | 445 | 117 |
+| 157 MiB | Cold | 457 | 52 |
+| 157 MiB | Warm | 346 | 87 |
+
+Warm p95 transaction latency was 3.4 ms and 4.5 ms on local OSD disks, versus
+27 ms and 29 ms with Ceto, for the smaller and larger databases respectively.
+The larger Ceto workload also had longer tail latency: warm p99 was 170 ms.
+
+These results describe the current implementation in a small-cache lab. They
+are not a fixed slowdown ratio for other workloads. Both paths retain BlueStore
+and replicated RBD; Ceto adds a cache, block-device service and background upload
+work beneath that stack.
+
+### Reference configuration
+
+- One KVM guest with **12 vCPUs and 8 GiB RAM**, on an AMD Ryzen 7 7840U host
+  with 8 physical cores and 16 hardware threads.
+- Ceph 19.2.3, three 8 GiB BlueStore OSD disks, replicated RBD with three copies.
+- **64 MiB payload cache per Ceto OSD**, separate bounded metadata caches,
+  1 MiB remote objects and two upload workers per OSD.
+- PostgreSQL 16, 4 MiB shared buffers, a 128 MiB container memory limit, one
+  client and Zipf locality. Fsync, synchronous commit, full-page writes and
+  data checksums were enabled.
+- Azurite supplied the object-store API. The emulator and all VM disks shared
+  the same physical host and storage.
+
+Ceto phases averaged 31–34% guest CPU busy time and 32–47% idle time, with under
+0.25% steal time. CPU was available during these measurements; local IO was
+still shared by the database, OSDs, cache and object-store emulator. A cloud
+object store would change that resource-sharing pattern as well as network
+latency and service limits.
 
 ## Applying a benchmark to your workload
 

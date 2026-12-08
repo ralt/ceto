@@ -29,6 +29,15 @@ updates. Publication syncs and network work run outside foreground write locks.
 An upload still makes the same hardware busier and can lengthen foreground
 flushes. On a shared filesystem, flush contention extends beyond Ceto mutexes.
 
+For an existing offset object, `prepare-chunk` fetches the old body, while
+`publish-prepared-chunk` reads the current body again before its conditional PUT.
+`%upload-chunk-slot` also checks the volume head. Steady replacements therefore
+can dispatch roughly two full-body GETs and one head GET per PUT. Each download
+and replacement requires integrity/codec work. A worker wakes promptly on writes;
+local coalescing combines writes already present, but does not impose a batching
+window. Small, frequent updates can repeatedly process a 1-MiB chunk. These are
+current implementation costs, not a requirement of local-flush durability.
+
 This lab also runs Azurite on the same VM and physical backing disk. The 4-vCPU
 on/off/on result therefore conflates upload work, emulator work and host IO
 competition. It demonstrates interference in that setup, not its exact production
@@ -155,3 +164,29 @@ The local Azurite emulator shares the guest's CPU and filesystem. Upload-on/off
 results include that resource competition and cannot directly predict off-host
 cloud performance. Short runs on one physical host establish local behavior,
 not sustained production capacity or machine-loss durability.
+
+## 12-vCPU follow-up, 2026-12-08
+
+The full four-case matrix passed with 12 vCPUs, unchanged 8 GiB RAM and cache
+budgets, and 30-second transaction phases. This changes both CPU allocation and
+measurement duration relative to the earlier run, so it is not an isolated CPU
+scaling experiment. The engine is unchanged. The source snapshot and its hashes
+are retained with the fixture.
+
+| Mode / scale | Cold TPS | Warm TPS | Cold CPU busy / idle / IO wait | Warm CPU busy / idle / IO wait |
+| --- | ---: | ---: | --- | --- |
+| direct / 1 | 314.34 | 444.64 | 8.0% / 64.9% / 27.0% | 9.6% / 61.9% / 28.5% |
+| direct / 10 | 457.28 | 345.51 | 9.2% / 61.8% / 28.9% | 7.3% / 63.6% / 29.0% |
+| ceto / 1 | 109.64 | 116.90 | 31.1% / 34.7% / 34.0% | 31.8% / 31.9% / 36.2% |
+| ceto / 10 | 51.74 | 86.97 | 31.6% / 47.5% / 20.7% | 34.0% / 39.5% / 26.4% |
+
+Ceto CPU-pressure time was 0.77–1.37% of each phase and steal time was under
+0.25%. There is aggregate CPU headroom. The IO wait and IO-pressure counters
+remain substantial; they do not by themselves identify a particular mutex or
+physical device as the cause. Per-thread bottlenecks are still possible even
+with aggregate CPU capacity available.
+
+All SQL consistency and restart checks passed. Receipt:
+`artifacts/integration/4a0888abdaaf4e489eac6f65d0fd6a7b/reports/report.json`.
+The fixture also contains host and guest vmstat samples and immutable source
+hashes. The full read/write diagnostic rerun uses the original private VM.
