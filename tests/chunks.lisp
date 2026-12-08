@@ -166,6 +166,9 @@
   (with-chunk-fixture (store cache session uploader "chunk-source-map-corruption")
     (ceto:session-write session 0 (filled 4096 71)) (ceto:session-flush session)
     (let* ((storage (ceto::cache-storage cache)) (entry (gethash 0 (ceto::local-storage-entries storage))))
+      ;; Corrupt a cold mapping: trusted cached metadata is checked on load,
+      ;; like a block cache, rather than reread from disk on every access.
+      (ceto::configure-local-map-cache storage 0)
       (damage (ceto/test-device:device-path (cache-directory-for-test cache))
               (+ (ceto::local-map-position (ceto::local-slot-slot entry)) 24))
       ;; Drop only the stream's tiny input buffer, not persistent cache data.
@@ -173,3 +176,24 @@
     (signals corrupt-state (ceto:upload-next-chunk uploader))
     (is (= 1 (hash-table-count (ceto::memory-store-objects store))))
     (signals storage-error (ceto:session-write session 4096 (bytes 4096)))))
+
+(test (dirty-overwrites-share-epochs-until-snapshot :fixture retained-fixtures)
+  (with-chunk-fixture (store cache session uploader "write-epoch")
+    (let ((initial (getf (ceto:session-state session) :map-cache-writes)))
+    (dotimes (i 50)
+      (ceto:session-write session 0 (filled 4096 i)) (ceto:session-flush session))
+    (let* ((storage (ceto::cache-storage cache))
+           (entry (gethash 0 (ceto::local-storage-entries storage)))
+           (map (ceto::current-local-map storage entry)))
+      ;; Payloads were all flushed; unchanged dirty metadata needed one write.
+      (is (= (1+ initial) (getf (ceto:session-state session) :map-cache-writes)))
+      (is (= 1 (aref (ceto::cache-slot-layout-sequences map) 0)))
+      (let ((body (bytes 8192)))
+        (is (= 50 (ceto::capture-local-chunk session 0 8192 body))))
+      (ceto:session-write session 0 (filled 4096 71)) (ceto:session-flush session)
+      (is (= 51 (aref (ceto::cache-slot-layout-sequences map) 0)))
+      (ceto::mark-local-range-published storage 0 8192 50)
+      (is (= 1 (getf (ceto:session-state session) :dirty-sectors)))
+      (ceto:session-write session 0 (filled 4096 72)) (ceto:session-flush session)
+      (is (= 51 (aref (ceto::cache-slot-layout-sequences map) 0)))
+      (is (= (+ initial 2) (getf (ceto:session-state session) :map-cache-writes)))))))

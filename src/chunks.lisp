@@ -226,6 +226,11 @@
           (let ((entry (gethash base (local-storage-entries storage))))
             (when entry (current-local-map storage entry))))
         (copy-local-range storage offset length data :touch nil)
+        ;; A later overwrite must not retain an epoch covered by this snapshot.
+        ;; The durable prepared job records this frontier; recovery renumbers
+        ;; dirty sectors above every prepared/published job before exposure.
+        (setf (local-storage-snapshot-frontier storage)
+              (max (local-storage-snapshot-frontier storage) (local-storage-sequence storage)))
         (local-storage-sequence storage)))))
 (defun select-local-chunk (session size excluded)
   (sb-thread:with-mutex ((volume-session-mutex session))

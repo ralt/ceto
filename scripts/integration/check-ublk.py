@@ -139,6 +139,10 @@ def main(run_id):
                     blocked=pool.submit(direct_write,fd,8*1024**2,b'B'*sector)
                     time.sleep(.2);assert not blocked.done()
                     assert pool.submit(direct_read,fd,0,sector).result(timeout=5)==model[:sector]
+                    # Another bounded writer can overwrite an admitted dirty
+                    # range while the new-slot request remains backpressured.
+                    pool.submit(direct_write,fd,0,b'P'*sector).result(timeout=5)
+                    model[:sector]=b'P'*sector
                     pool.submit(os.fsync,fd).result(timeout=5)
                     command(proc,'limits 1048576');blocked.result(timeout=5)
                     command(proc,'delay')
@@ -180,7 +184,9 @@ def main(run_id):
                 # device. Previously flushed model bytes must survive again.
                 command(proc,'arm local-map-written')
                 with workers(proc) as pool:
-                    interrupted=pool.submit(direct_write,fd,9*1024**2,b'D'*sector)
+                    def write_and_flush():
+                        direct_write(fd,9*1024**2,b'D'*sector);os.fsync(fd)
+                    interrupted=pool.submit(write_and_flush)
                     assert line(proc,10)=='BOUNDARY'
                     pid=proc.pid;proc.kill();proc.wait(timeout=10)
                     try:interrupted.result(timeout=10)

@@ -34,7 +34,7 @@
 (assert (= 3 (%ublk-abi)))
 
 (defstruct (ublk-server (:constructor %make-ublk-server))
-  session handle id cookie path (depth 8) (max-io +maximum-write-size+) workers stopping
+  session handle id cookie path (depth 8) (max-io +maximum-write-size+) (write-workers 1) workers stopping
   (generation 0) last-error (phase :created)
   (stop-mutex (sb-thread:make-mutex :name "ublk stop serialization"))
   (mutex (sb-thread:make-mutex :name "ublk lifecycle and capacity"))
@@ -84,11 +84,12 @@
                 (fail 'storage-error "ublk completion did not own its active tag"))))))
     (error (e) (ublk-error server e))))
 
-(defun start-ublk-server (session &key (device-id -1) (queue-depth 8))
+(defun start-ublk-server (session &key (device-id -1) (queue-depth 8) (write-workers 1))
   "Expose one claimed session through a native Linux ublk device. Requires ublk_drv.
 One queue, fixed foreign buffers, and separate read/write/flush workers. No FUA,
 TRIM or transparent kernel request reissue is advertised. No socket data path."
-  (unless (and (typep device-id '(integer -1 1048575)) (typep queue-depth '(integer 4 64)))
+  (unless (and (typep device-id '(integer -1 1048575)) (typep queue-depth '(integer 4 64))
+               (typep write-workers '(integer 1 8)) (<= write-workers queue-depth))
     (error "Invalid ublk device or bounded queue depth"))
   (sb-thread:with-mutex ((volume-session-mutex session)) (require-active-session session))
   (sb-alien:with-alien ((errno sb-alien:int))
@@ -100,7 +101,7 @@ TRIM or transparent kernel request reissue is advertised. No socket data path."
       (when (zerop (sb-sys:sap-int handle)) (fail 'storage-error "Cannot create ublk device: errno ~D" errno))
       (let* ((id (%ublk-id handle))
              (server (%make-ublk-server :session session :handle handle :id id :cookie cookie :path (format nil "/dev/ublkb~D" id)
-                                       :depth queue-depth)))
+                                       :depth queue-depth :write-workers write-workers)))
         (handler-case
             (progn
               (sb-thread:with-mutex ((volume-session-mutex session))
@@ -109,10 +110,11 @@ TRIM or transparent kernel request reissue is advertised. No socket data path."
               ;; Start Lisp workers before publishing: partition discovery can
               ;; issue IO as soon as the kernel exposes the block device.
               (dotimes (op 3)
-                (let ((operation op))
-                  (push (sb-thread:make-thread (lambda () (ublk-worker server operation))
-                                              :name (format nil "ublk ~D operation ~D" id operation))
-                        (ublk-server-workers server))))
+                (dotimes (index (if (= op 1) write-workers 1))
+                  (let ((operation op))
+                    (push (sb-thread:make-thread (lambda () (ublk-worker server operation))
+                                                :name (format nil "ublk ~D operation ~D worker ~D" id operation index))
+                          (ublk-server-workers server)))))
               (let ((result (%ublk-start handle)))
                 (when (minusp result) (fail 'storage-error "Cannot publish ublk device: errno ~D" result)))
               server)
@@ -146,6 +148,7 @@ TRIM or transparent kernel request reissue is advertised. No socket data path."
 (defun ublk-server-state (server)
   (sb-thread:with-mutex ((ublk-server-mutex server))
     (list :device (ublk-server-path server) :instance-token (ublk-server-cookie server) :queue-depth (ublk-server-depth server)
+          :write-workers (ublk-server-write-workers server)
           :maximum-request (ublk-server-max-io server)
           :foreign-buffer-budget (* (ublk-server-depth server) (ublk-server-max-io server))
           :phase (ublk-server-phase server) :stopping (ublk-server-stopping server) :last-error (ublk-server-last-error server))))

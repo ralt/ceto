@@ -1,13 +1,20 @@
 # PostgreSQL findings: current ublk implementation
 
-These are the current ublk results, measured on 2026-12-08. Ceto uses ublk
-exclusively. The retired frontend measurements are kept separately in
-[historical NBD comparisons](postgresql-nbd-history.md).
+The current write path now uses a bounded decoded-mapping write cache, dirty
+modification epochs fenced by upload snapshots, and device sync outside the
+foreground update locks. Ordinary WRITE completion may be volatile; a completed
+FLUSH still persists its captured frontier. The payload read path is unchanged.
 
-The main finding is that a fully cached SQL read can be fast, while writes still
-have substantial overhead beneath BlueStore. Uploads increase that overhead even
-though a foreground flush does not wait for an object-storage request. Removing
-the socket frontend did not remove the engine's metadata, copies or sync work.
+The full-stack reference below predates these write optimizations. New write-only
+concurrency measurements are in progress and will replace that reference once
+validated. The first mapping-cache/worker sweep passed all SQL checks; its receipt
+is `artifacts/integration/95c8324eeca24e1995865e658e7f350d/reports/report.json`.
+It showed that more clients/uploaders do not uniformly help and that the
+single-branch SQL mix has an application-level contention ceiling. The next
+sweep uses ten branches and an explicitly bounded hot account range.
+
+Retired frontend measurements are kept separately in
+[historical NBD comparisons](postgresql-nbd-history.md).
 
 ## Current IO path and remaining write costs
 
@@ -24,22 +31,22 @@ volume; Lisp buffers and cache metadata have separate bounds. There is no socket
 transport in this block path. See [the concurrency review](architecture-decisions.md)
 and [the frontend implementation](../src/ublk.lisp).
 
-Stopping uploads still leaves work that ordinary Ceph OSD disks do not perform:
-worker handoffs, copies between foreign and Lisp buffers, a serialized cache
-cursor, and Ceto's own mapping maintenance. Every touched 64 KiB cache slot reads
-and validates a 4 KiB mapping record, writes the requested payload, then encodes
-and writes the mapping again. The slot table is bounded in RAM; per-sector
-sequence records are still reread on writes. See
-[local cache IO](../src/local-blocks.lisp).
+Stopping uploads still leaves worker handoffs, foreign/Lisp buffer copies and
+serialized cache updates beneath BlueStore. Mapping records are checked and
+decoded on a bounded-cache miss rather than reread on every write. Repeated dirty
+overwrites retain an epoch until a snapshot requires a newer one. FLUSH writes
+pending mappings before syncing the pinned device descriptor, while subsequent
+writes may proceed. Its completion leaves later mutations dirty. See
+[local cache IO](../src/local-blocks.lisp) and
+[the durability protocol](../docs/design-notes.md#buffered-mappings-and-concurrent-sync).
 
-A changed cache needs one device sync per FLUSH; a redundant flush skips the
-sync. There is no payload journal or three-sync foreground commit protocol.
-BlueStore and RocksDB still run above Ceto. Their transaction batching and
-coordination between data flush and BlueFS/RocksDB commit do not remove Ceto's
-own local durability obligation. These are identifiable costs, but the available
-profiles do not quantify each one's share of the whole-stack write gap.
+There is no payload journal or three-sync foreground commit protocol. BlueStore
+and RocksDB still run above Ceto. The separate sync mutex follows BlueStore's
+separation of flush ordering from new write submission; Ceto still preserves its
+own local durability obligation. Runtime caches and worker buffers remain bounded
+independently of SSD capacity.
 
-## Full-stack transaction benchmark
+## Pre-optimization full-stack reference
 
 A fresh KVM guest used 12 vCPUs and 8 GiB RAM. Both modes ran Ceph 19.2.3 with
 three 8 GiB BlueStore OSD disks and three-copy replicated RBD. PostgreSQL 16 used

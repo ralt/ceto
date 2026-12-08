@@ -58,7 +58,7 @@ def interrupt(mode, directory, point, while_locked=None):
 
 
 try:
-    for point in ("local-data-written", "local-map-written", "local-write-complete", "cache-device-synced", "acknowledged"):
+    for point in ("local-data-written", "local-map-updated", "local-map-written", "local-write-complete", "cache-flush-started", "cache-device-synced", "acknowledged"):
         directory = FIXTURES / point
         directory.mkdir()
         run("prepare", directory, point)

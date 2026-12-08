@@ -209,3 +209,20 @@ provider requests. Profiles were collected separately from unprofiled results.
 Receipt: `artifacts/integration/f7683a7a9a94493799c213c4452452b4/share/.diagnostics/5db41259c7e1427fba8c7bcb34821582/reports/report.json`.
 The longer controls are not directly comparable to old 200-transaction cases;
 see [PostgreSQL findings](postgresql.md) for counts, CPU/steal and remaining costs.
+
+## Buffered mappings and concurrent sync gates
+
+The write path now buffers bounded decoded mappings, coalesces dirty modification
+epochs until upload snapshot capture, and performs device sync outside update
+locks while serializing flush/close. Flushed work remains durable; later writes
+remain dirty. Validation includes delayed-sync write progress, exact flush
+frontiers, close waiting for sync, stale-close ownership, cold metadata corruption,
+one-entry mapping-cache eviction, and old-snapshot/newer-write protection.
+
+- 1,788 persistence checks and eight process-kill cases passed. Receipt: `artifacts/crash/8fd46b7e4ecf4d30b64eb998d62f289b/report.json`.
+- Both real-kernel sector cases passed with four bounded write workers, including dirty-overwrite progress during new-slot backpressure. Receipt: `artifacts/integration/134e0a223be64d0ea205b3ce8a9e3fa4/ublk-reports-5fb7e9d12b884d36b90f9b6de552fbfa/report.json`.
+- Azure 80 and GCS 88 checks, plus all 12 publication SIGKILL cases, passed after the epoch/sync changes. Receipts: `artifacts/cloud/8d28a3a78fd94834b1e25d416ac965e4/{azure,gcs}/report.json`.
+- S3's 83 checks also passed after the initial mapping-buffer change: `artifacts/s3/caf82862eb0a4eadb5a7042c2d44365e/report.json`.
+
+These are correctness gates, not a claim of production readiness or a quantified
+performance improvement. Write-only concurrency sweeps are recorded separately.

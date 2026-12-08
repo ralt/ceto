@@ -11,6 +11,24 @@ recovery and checks application data. Ceto preserves local flush durability and
 protects its own mapping, ownership and upload metadata. Unflushed writes may
 survive a restart, as on a normal disk.
 
+## Volatile write cache and FLUSH
+
+Ordinary WRITE completion can leave mapping updates in a bounded decoded-record
+cache. Repeated dirty overwrites share a metadata epoch until an uploader takes a
+snapshot; the next covered write advances that epoch so an older upload cannot
+clean it. No acknowledged FLUSH depends on this RAM surviving.
+
+FLUSH writes pending maps, captures its frontier and syncs the local device.
+The sync runs under a separate lifecycle mutex while later writes can proceed.
+Completion does not claim those later writes are durable and does not clear their
+changed state. Close waits for in-flight syncs before releasing the device.
+
+The mapping cache defaults to 128 records and is capped at 512, independently of
+SSD capacity. Zero disables it. CRC checks happen on mapping load and restart;
+cached records remain trusted until reloaded. Corrupt required records fail
+recovery. Early writeback or unflushed data may survive, as with a normal disk.
+
+
 ## Data layout and bounds
 
 The cache uses a fixed-capacity SSD block device. Sparse regular files provide

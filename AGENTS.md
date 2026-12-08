@@ -51,8 +51,10 @@ Read `docs/architecture.md` and `README.md`. Consult
 - Protect disk formats and acknowledged writes before optimizing throughput.
 - Bound dirty data and verify crash recovery; never hide corruption as zeros.
 - Do not use in-memory upload queues. Derive pending uploads from persisted
-  cache-slot maps and the durable publication catalog; retain only the active
-  bounded batch in memory. A restart must recover pending work from disk.
+  cache-slot maps and the durable publication catalog. Unflushed mapping updates
+  may use a separately bounded metadata write cache, like a normal volatile disk
+  cache; every successful FLUSH must persist them. A restart must recover all
+  flushed pending work from disk. Payloads remain bounded per active request/job.
 - There is no payload journal or commit log. Write directly into the cache
   block device and flush its data and mapping metadata together. Sparse regular
   files are test devices. No legacy-format compatibility or migration is needed.

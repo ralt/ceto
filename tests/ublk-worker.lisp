@@ -11,7 +11,7 @@
   (sb-thread:signal-semaphore (ublk-test-entered backing))
   (sb-thread:wait-on-semaphore (ublk-test-release backing)) (values nil :hole))
 
-(destructuring-bind (path device id-text sector-text) (uiop:command-line-arguments)
+(destructuring-bind (path device id-text sector-text &optional (writers-text "4")) (uiop:command-line-arguments)
   (let* ((directory (pathname path)) (sector (parse-integer sector-text))
          (volume (make-array 16 :element-type '(unsigned-byte 8) :initial-element 13))
          (size (* 16 1024 1024)) (existing (probe-file (merge-pathnames "identity" directory)))
@@ -21,7 +21,7 @@
     (if existing (object-replace store (volume-key volume) nil (read-small-file oracle))
         (create-volume store volume size :sector-size sector))
     (let* ((session (open-volume-session store cache :dirty-byte-budget 1048576))
-           (server (start-ublk-server session :device-id (parse-integer id-text))))
+           (server (start-ublk-server session :device-id (parse-integer id-text) :write-workers (parse-integer writers-text))))
       (unless existing (write-durable-file oracle (object-read store (volume-key volume))) (sync-directory directory))
       (unwind-protect
            (progn

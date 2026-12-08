@@ -93,3 +93,38 @@ Deletion uses the async kernel command while retaining the exclusive control
 reference, so an open consumer descriptor cannot deadlock teardown. Process
 death fails IO; explicit dead-device cleanup verifies PID death and the exact
 export token. See the [internal concurrency review](../notes/architecture-decisions.md).
+
+## Buffered mappings and concurrent sync
+
+Ordinary WRITE completion has normal volatile write-cache semantics. A changed
+FLUSH drains pending mapping records, finishes buffered device output and captures
+a sequence/mutation frontier under the update locks. It then syncs the pinned
+file descriptor under a separate flush/lifecycle mutex, allowing later writes to
+proceed. Completion acknowledges only the captured sequence and leaves the cache
+changed if any device or mapping mutation occurred during the sync. Close and
+administrative cache clearing use that same lifecycle guard; a stale session
+cannot release a replacement session's device.
+
+The decoded mapping cache is direct-mapped and bounded independently of SSD size:
+128 entries by default, configurable from zero (disabled) through 512. Dirty
+records write back on eviction and before FLUSH. Checksums are verified on load
+and recovery; a trusted cached record can delay discovery of later on-disk damage
+until reload. Required corrupt metadata is never interpreted as an empty map.
+There is no volatile upload backlog: flushed pending work remains recoverable
+from disk. Unflushed mapping changes may disappear on restart, like other
+unflushed disk writes.
+
+A dirty sector retains its modification epoch across overwrites until a local
+upload snapshot is captured. Snapshot capture advances a RAM frontier while
+holding the cache lock. The first subsequent write to a covered dirty sector gets
+an epoch above that frontier; further writes can share it until another snapshot.
+New dirty sectors always receive a new epoch. Publication cleans only epochs
+covered by its snapshot. Recovery still renumbers dirty sectors above every
+prepared/published job before exposure. This reduces metadata write amplification
+without allowing an old upload to clean newer flushed data.
+
+The ublk frontend permits one to eight write workers within its fixed queue
+budget. READ and FLUSH have separate workers. More writers do not remove the
+cache cursor lock; they can overlap request preparation and let an already dirty
+overwrite progress while another writer waits for dirty-space admission. Queue
+depth and writer count bound foreign and Lisp buffers separately.

@@ -9,6 +9,7 @@
 (defconstant +maximum-write-size+ 1048576)
 (defconstant +maximum-chunk-workers+ 16)
 (defconstant +empty-cache-offset+ #xffffffffffffffff)
+(defstruct local-map-cache-entry index map dirty)
 (defstruct local-slot slot offset (valid 0) (dirty 0) (frequency 1) (touch 0) protected)
 (defstruct (local-storage (:constructor %make-local-storage))
   cache device stream slots (entries (make-hash-table :test 'eql))
@@ -16,7 +17,11 @@
   (dirty-slots 0) (dirty-sectors 0) (sequence 0) (flushed-sequence 0)
   (clock 0) (since-aging 0) (aging-interval 1024)
   (hits 0) (misses 0) (evictions 0) (bypasses 0) (read-bytes 0)
-  (changed nil) (flushes 0) (redundant-flushes 0) failed session
+  ;; Direct-mapped metadata cache: entry count is independent of SSD capacity.
+  (map-cache #()) (map-cache-hits 0) (map-cache-misses 0)
+  (map-cache-writes 0) (map-cache-evictions 0)
+  (snapshot-frontier 0)
+  (changed nil) (mutation 0) (flushes 0) (redundant-flushes 0) failed session
   (mutex (sb-thread:make-mutex :name "local block cache")))
 
 (sb-alien:define-alien-routine ("ioctl" %block-device-size) sb-alien:int
@@ -55,20 +60,58 @@
   (file-position (local-storage-stream storage) position)
   (prog1 (read-exact (local-storage-stream storage) count)
     (incf (local-storage-read-bytes storage) count)))
-(defun local-write-at (storage position data)
+(defun local-write-at (storage position data &key (start 0) end)
   (handler-case
       (progn
         (file-position (local-storage-stream storage) position)
-        (write-sequence data (local-storage-stream storage))
+        (write-sequence data (local-storage-stream storage) :start start :end end)
         (finish-output (local-storage-stream storage))
-        (setf (local-storage-changed storage) t))
+        (setf (local-storage-changed storage) t)
+        (incf (local-storage-mutation storage)))
     (error (e) (setf (local-storage-failed storage) t) (error e))))
 (defun empty-local-map (storage index &optional (offset +empty-cache-offset+))
   (make-cache-slot-layout :cache (cache-id (local-storage-cache storage)) :slot index :offset offset))
-(defun write-local-map (storage map)
+(defun persist-local-map (storage map)
   (local-write-at storage (local-map-position (cache-slot-layout-slot map))
-                  (padded-record 18 map +cache-map-size+)))
+                  (padded-record 18 map +cache-map-size+))
+  (incf (local-storage-map-cache-writes storage))
+  (boundary :local-map-written))
+(defun drain-local-maps (storage)
+  ;; Caller owns the storage mutex. Early eviction may write unflushed metadata;
+  ;; FLUSH writes all remaining maps before syncing the shared device domain.
+  (loop for item across (local-storage-map-cache storage)
+        when (and item (local-map-cache-entry-dirty item)) do
+          (persist-local-map storage (local-map-cache-entry-map item))
+          (setf (local-map-cache-entry-dirty item) nil)))
+(defun configure-local-map-cache (storage count)
+  (unless (typep count '(integer 0 512)) (error "Invalid independent mapping-cache entry limit"))
+  (drain-local-maps storage)
+  (setf (local-storage-map-cache storage) (make-array count :initial-element nil)))
+(defun cache-local-map (storage map dirty)
+  (let* ((cache (local-storage-map-cache storage)) (index (cache-slot-layout-slot map)))
+    (if (zerop (length cache))
+        (when dirty (persist-local-map storage map))
+        (let* ((bucket (mod index (length cache))) (old (aref cache bucket)))
+          (when (and old (/= index (local-map-cache-entry-index old)))
+            (when (local-map-cache-entry-dirty old)
+              (persist-local-map storage (local-map-cache-entry-map old)))
+            (incf (local-storage-map-cache-evictions storage)))
+          (setf (aref cache bucket)
+                (make-local-map-cache-entry :index index :map map
+                  :dirty (or dirty (and old (= index (local-map-cache-entry-index old))
+                                           (local-map-cache-entry-dirty old))))))))
+  map)
+(defun write-local-map (storage map)
+  (setf (local-storage-changed storage) t)
+  (incf (local-storage-mutation storage))
+  (cache-local-map storage map t))
 (defun read-local-map (storage index)
+  (let* ((cache (local-storage-map-cache storage))
+         (item (when (plusp (length cache)) (aref cache (mod index (length cache))))))
+    (when (and item (= index (local-map-cache-entry-index item)))
+      (incf (local-storage-map-cache-hits storage))
+      (return-from read-local-map (local-map-cache-entry-map item))))
+  (incf (local-storage-map-cache-misses storage))
   (let* ((map (decode-padded-record (local-read-at storage (local-map-position index) +cache-map-size+)
                                     18 'cache-slot-layout))
          (offset (cache-slot-layout-offset map)) (sequences (cache-slot-layout-sequences map))
@@ -82,7 +125,7 @@
                             (< (+ offset (* i (cache-sector-size cache))) (cache-size cache)))
                        (zerop (aref sequences i)))))
       (fail 'corrupt-state "Invalid local slot identity or geometry"))
-    map))
+    (cache-local-map storage map nil)))
 (defun current-local-map (storage entry)
   (handler-bind ((error (lambda (condition) (declare (ignore condition)) (setf (local-storage-failed storage) t))))
     (let ((map (read-local-map storage (local-slot-slot entry))))
@@ -176,6 +219,7 @@ an older prepared upload from cleaning those bytes. Clean copies are disposable.
                    (write-local-map storage map)))
                (local-storage-entries storage))))
   (when (local-storage-changed storage)
+    (drain-local-maps storage)
     (sb-posix:fsync (local-storage-stream storage))
     (setf (local-storage-changed storage) nil))
   (setf (local-storage-flushed-sequence storage) (local-storage-sequence storage))
@@ -263,17 +307,26 @@ an older prepared upload from cleaning those bytes. Clean copies are disposable.
               (let* ((entry (allocate-local-slot storage base targets))
                      (map (current-local-map storage entry))
                      (mask (local-slot-mask storage base offset length))
-                     (start (max offset base)) (end (min (+ offset length) (+ base +cache-block-size+))))
+                     (start (max offset base)) (end (min (+ offset length) (+ base +cache-block-size+)))
+                     (mapping-changed nil))
                 (unless (and (= (cache-slot-layout-offset map) base)
                              (= (local-map-bitmap map) (local-slot-valid entry)))
                   (fail 'corrupt-state "Live slot map changed"))
                 (local-write-at storage (+ (local-data-position storage (local-slot-slot entry)) (- start base))
-                                (subseq data (- start offset) (- end offset)))
+                                data :start (- start offset) :end (- end offset))
                 (boundary :local-data-written)
-                (loop for position from start below end by sector do
-                  (setf (aref (cache-slot-layout-sequences map) (/ (- position base) sector)) sequence))
-                (write-local-map storage map)
-                (boundary :local-map-written)
+                ;; Repeated writes to a dirty sector can share an epoch until
+                ;; an uploader snapshots it. The first later write must get a
+                ;; version above that snapshot so publication cannot clean it.
+                (loop for position from start below end by sector
+                      for bit = (/ (- position base) sector)
+                      for previous = (aref (cache-slot-layout-sequences map) bit)
+                      when (or (not (logbitp bit (local-slot-dirty entry)))
+                               (<= previous (local-storage-snapshot-frontier storage))) do
+                        (setf (aref (cache-slot-layout-sequences map) bit) sequence
+                              mapping-changed t))
+                (when mapping-changed (write-local-map storage map))
+                (boundary :local-map-updated)
                 (when (zerop (local-slot-dirty entry)) (incf (local-storage-dirty-slots storage)))
                 (incf (local-storage-dirty-sectors storage) (logcount (logandc2 mask (local-slot-dirty entry))))
                 (setf (local-slot-valid entry) (logior (local-slot-valid entry) mask)
@@ -284,19 +337,35 @@ an older prepared upload from cleaning those bytes. Clean copies are disposable.
             sequence)
         (error (e) (setf (local-storage-failed storage) t) (error e))))))
 
-(defun flush-local-storage (storage)
+(defun prepare-local-sync (storage)
+  "Caller holds the device mutex. Capture exactly the accepted flush frontier."
   (require-local-storage storage)
-  (handler-case
+  (if (local-storage-changed storage)
       (progn
-        (if (local-storage-changed storage)
-            (progn
-              (finish-output (local-storage-stream storage))
-              (sb-posix:fsync (local-storage-stream storage))
-              (boundary :cache-device-synced)
-              (incf (local-storage-flushes storage))
-              (setf (local-storage-changed storage) nil))
-            (incf (local-storage-redundant-flushes storage)))
-        (setf (local-storage-flushed-sequence storage) (local-storage-sequence storage)))
+        (drain-local-maps storage)
+        (finish-output (local-storage-stream storage))
+        (values t (local-storage-sequence storage) (local-storage-mutation storage)
+                (sb-sys:fd-stream-fd (local-storage-stream storage))))
+      (progn
+        (incf (local-storage-redundant-flushes storage))
+        (values nil (setf (local-storage-flushed-sequence storage) (local-storage-sequence storage)) nil nil))))
+(defun sync-local-device (fd)
+  ;; No stream cursor access. A lifecycle/flush mutex pins this descriptor while
+  ;; writers can continue into the device's ordinary volatile write cache.
+  (boundary :cache-flush-started)
+  (sb-posix:fsync fd)
+  (boundary :cache-device-synced))
+(defun complete-local-sync (storage sequence mutation)
+  "Caller holds the device mutex. Never clear changes accepted during FSYNC."
+  (incf (local-storage-flushes storage))
+  (setf (local-storage-changed storage) (/= mutation (local-storage-mutation storage))
+        (local-storage-flushed-sequence storage) (max sequence (local-storage-flushed-sequence storage))))
+(defun flush-local-storage (storage)
+  ;; Administrative/recovery callers already hold the device mutex. The hot
+  ;; session path uses these same steps with FSYNC outside its update locks.
+  (handler-case
+      (multiple-value-bind (work sequence mutation fd) (prepare-local-sync storage)
+        (if work (progn (sync-local-device fd) (complete-local-sync storage sequence mutation)) sequence))
     (error (e) (setf (local-storage-failed storage) t) (error e))))
 
 (defun local-range-covered-p (storage offset length)
@@ -384,7 +453,14 @@ an older prepared upload from cleaning those bytes. Clean copies are disposable.
         :dirty-slots (local-storage-dirty-slots storage) :dirty-sectors (local-storage-dirty-sectors storage)
         :dirty-bytes (* (local-storage-dirty-slots storage) +cache-block-size+) :dirty-budget (local-storage-dirty-budget storage)
         :sector-limit (local-storage-sector-limit storage) :sequence (local-storage-sequence storage)
-        :flushed-sequence (local-storage-flushed-sequence storage) :failed (local-storage-failed storage)
+        :flushed-sequence (local-storage-flushed-sequence storage)
+        :snapshot-frontier (local-storage-snapshot-frontier storage) :failed (local-storage-failed storage)
         :flushes (local-storage-flushes storage) :redundant-flushes (local-storage-redundant-flushes storage)
         :hits (local-storage-hits storage) :misses (local-storage-misses storage) :evictions (local-storage-evictions storage)
-        :read-bytes (local-storage-read-bytes storage) :bypasses (local-storage-bypasses storage)))
+        :read-bytes (local-storage-read-bytes storage) :bypasses (local-storage-bypasses storage)
+        :map-cache-limit (length (local-storage-map-cache storage))
+        :map-cache-entries (count-if #'identity (local-storage-map-cache storage))
+        :map-cache-pending (count-if (lambda (item) (and item (local-map-cache-entry-dirty item)))
+                                     (local-storage-map-cache storage))
+        :map-cache-hits (local-storage-map-cache-hits storage) :map-cache-misses (local-storage-map-cache-misses storage)
+        :map-cache-writes (local-storage-map-cache-writes storage) :map-cache-evictions (local-storage-map-cache-evictions storage)))
