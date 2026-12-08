@@ -14,6 +14,8 @@ import vm
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--write-sweep',action='store_true',help='Compare bounded writers, queues, uploads and SQL clients at scale 1')
+    parser.add_argument('--force-backend',action='store_true',help='Clear BlueStore caches for a separate backend-path control')
+    parser.add_argument('--read-regression',action='store_true',help='Check SQL cache hits and larger-than-cache reads, idle and with concurrent uploads')
     parser.add_argument('--duration', type=int, default=10)
     parser.add_argument('--scales', type=int, nargs='+', default=[1, 10])
     parser.add_argument('--catalog-cache-bytes', type=int, default=1048576)
@@ -21,15 +23,18 @@ def main():
     args = parser.parse_args()
     assert 1 <= args.duration <= 3600 and args.scales and all(1 <= scale <= 50 for scale in args.scales)
     assert 0 <= args.catalog_cache_bytes <= 16777216
+    assert not args.force_backend or args.read_regression
+    assert not (args.write_sweep and args.read_regression), 'Choose one experiment'
     directory = vm.boot(vcpus=args.vcpus)
     manifest = json.loads((directory / 'vm.json').read_text())
-    script = 'write-benchmark.py' if args.write_sweep else 'benchmark.py'
+    script = 'read-regression.py' if args.read_regression else ('write-benchmark.py' if args.write_sweep else 'benchmark.py')
     command = 'python3 /share/.source/scripts/integration/'+script+' --run-id ' + manifest['run-id']
     command += ' --duration ' + str(args.duration)
-    if not args.write_sweep:
+    if args.force_backend:command+=' --force-backend'
+    if not (args.write_sweep or args.read_regression):
         command += ' --scales ' + ' '.join(map(str,args.scales))
         command += ' --catalog-cache-bytes ' + str(args.catalog_cache_bytes)
-    else: assert 10<=args.duration<=60
+    elif args.write_sweep: assert 10<=args.duration<=60
     with (directory / 'host-vmstat.log').open('w') as stream:
         host_monitor = subprocess.Popen(['vmstat', '-w', '-t', '1'], stdout=stream, stderr=subprocess.STDOUT)
     remote_directory = None

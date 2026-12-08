@@ -14,6 +14,9 @@ import vm
 p=argparse.ArgumentParser()
 p.add_argument('fixture',type=Path)
 p.add_argument('--write-sweep',action='store_true')
+p.add_argument('--read-regression',action='store_true')
+p.add_argument('--force-backend',action='store_true')
+p.add_argument('--read-modes',nargs='+',choices=('direct','ceto'),default=['direct','ceto'])
 p.add_argument('--focused-upload',action='store_true')
 p.add_argument('--duration',type=int,default=20)
 p.add_argument('--write-scale',type=int,default=1)
@@ -22,14 +25,17 @@ p.add_argument('--transactions',type=int,default=200)
 p.add_argument('--write-transactions',type=int,default=1000)
 p.add_argument('--component-only',action='store_true',help='Measure only local file/cache persistence, leaving the clusters stopped')
 a=p.parse_args()
+assert not (a.read_regression and a.write_sweep)
+assert not a.force_backend or a.read_regression
 assert not a.focused_upload or a.write_sweep, '--focused-upload requires --write-sweep'
 assert 20<=a.transactions<=200 and 200<=a.write_transactions<=2000
 fixture=a.fixture.resolve()
 old=json.loads((fixture/'reports/report.json').read_text())
-assert old['passed'] and old['frontend']=='ublk'
-assert a.write_sweep or len(old['cases'])==4
+assert old['frontend']=='ublk'
+assert old['passed'] or (a.read_regression and old.get('kind')=='postgresql-read-regression' and old.get('failure')=='AssertionError()')
+assert a.write_sweep or a.read_regression or len(old['cases'])==4
 assert old.get('storage-format')==2, 'Use a fresh direct-block-cache fixture; no legacy format support'
-assert a.write_sweep or all(any(c['mode']==mode and c['scale']==10 for c in old['cases']) for mode in ('direct','ceto'))
+assert a.write_sweep or a.read_regression or all(any(c['mode']==mode and c['scale']==10 for c in old['cases']) for mode in ('direct','ceto'))
 identifier=uuid.uuid4().hex
 directory=fixture/'share/.diagnostics'/identifier
 source=directory/'.source'
@@ -39,7 +45,7 @@ assert manifest['run-id']==old['run-id'] and old['machine-id']
 hashes={str(f.relative_to(source)):hashlib.sha256(f.read_bytes()).hexdigest() for f in source.rglob('*') if f.is_file() and '.qlot' not in f.parts}
 (directory/'sources.json').write_text(json.dumps(dict(head=vm.output(['git','rev-parse','HEAD']),hashes=hashes),indent=2)+'\n')
 guest_source='/share/.diagnostics/'+identifier+'/.source'
-script='write-benchmark.py' if a.write_sweep else 'diagnose.py'
+script='read-regression.py' if a.read_regression else ('write-benchmark.py' if a.write_sweep else 'diagnose.py')
 command='CETO_LAB_SOURCE='+guest_source+' python3 '+guest_source+'/scripts/integration/'+script
 command+=' --run-id '+old['run-id']+' --attempt '+old['attempt']+' --diagnostic '+identifier
 if a.write_sweep:
@@ -49,6 +55,9 @@ if a.write_sweep:
     if a.hot_accounts is not None:
         assert 1<=a.hot_accounts<=a.write_scale*100000
         command+=' --hot-accounts '+str(a.hot_accounts)
+elif a.read_regression:
+    command+=' --modes '+' '.join(a.read_modes)
+    if a.force_backend:command+=' --force-backend'
 else:
     command+=' --transactions '+str(a.transactions)+' --write-transactions '+str(a.write_transactions)
     if a.component_only:command+=' --component-only'

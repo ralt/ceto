@@ -83,6 +83,9 @@ Read `docs/architecture.md` and `README.md`. Consult
   publication and disk-prepared active jobs. Published sectors become clean only
   after durable catalog replacement; newer in-place writes remain dirty. Cache
   policy is aging LFU with probation; dirty slots cannot be evicted.
+- Keep consumer RAM caches enabled in representative application benchmarks.
+  Runs that force backend IO are separate controls. Record IO at the relevant
+  layers rather than requiring every application read to reach Ceto.
 - The private KVM lab compares direct and Ceto-backed Ceph OSDs with PostgreSQL
   on RBD. Use loop block devices for Ceto's caches, backed by fresh sparse test
   files. Keep module loading, device formatting and mounts inside its guarded

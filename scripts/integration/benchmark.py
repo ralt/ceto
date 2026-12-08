@@ -102,8 +102,11 @@ class Service:
 
     def stop(self):
         if self.proc.poll() is None:
-            self.proc.stdin.write('stop\n')
-            self.proc.stdin.flush()
+            try:
+                self.proc.stdin.write('stop\n')
+                self.proc.stdin.flush()
+            except BrokenPipeError:
+                pass  # Preserve the startup failure instead of masking it.
             try:
                 self.proc.wait(timeout=60)
             except subprocess.TimeoutExpired:
@@ -322,22 +325,26 @@ class Lab:
         print(f'PHASE {self.mode} scale={scale} {phase}: {tps:.2f} tps', flush=True)
         return result
 
-    def case(self, scale):
+    def case(self, scale, *, image=None):
         label = self.mode + '-' + str(scale)
         directory = self.root / label
         directory.mkdir()
-        name = 'pg-' + self.attempt[:12] + '-' + label
-        self.ceph_command('create', 'rbd/' + name, '--size', '2048', '--image-feature', 'layering', tool='rbd')
+        name = image or 'pg-' + self.attempt[:12] + '-' + label
+        if image is None:
+            self.ceph_command('create', 'rbd/' + name, '--size', '2048', '--image-feature', 'layering', tool='rbd')
         device = self.map_rbd(name)
         mount = self.root / ('mount-' + label)
         mount.mkdir()
-        run(['mkfs.ext4', '-q', '-F', '-m', '0', '-E', 'nodiscard,lazy_itable_init=0,lazy_journal_init=0', device], timeout=180)
+        if image is None:
+            run(['mkfs.ext4', '-q', '-F', '-m', '0', '-E', 'nodiscard,lazy_itable_init=0,lazy_journal_init=0', device], timeout=180)
         run(['mount', '-o', 'noatime', device, str(mount)])
         self.mounted_rbd = mount
         assert run(['findmnt', '-n', '-o', 'SOURCE', '--target', str(mount)]) == device
         self.pg = None
         self.pg_start(mount, label)
-        self.docker('exec', self.pg, 'pgbench', '-U', 'postgres', '-i', '-s', str(scale), 'postgres', timeout=1800)
+        if image is None:
+            self.docker('exec', self.pg, 'pgbench', '-U', 'postgres', '-i', '-s', str(scale), 'postgres', timeout=1800)
+        initial_history = int(self.sql('select count(*) from pgbench_history'))
         self.docker('cp', str(SOURCE / 'scripts/integration/tpcb.sql'), self.pg + ':/tmp/tpcb.sql')
         size = int(self.sql("select pg_database_size('postgres')"))
         self.sql('checkpoint')
@@ -375,7 +382,7 @@ class Lab:
  'transactions',(select count(*) from pgbench_history))"""
         totals = json.loads(self.sql(totals_sql))
         assert totals['accounts'] == totals['branches'] == totals['tellers'] == totals['history'], totals
-        assert totals['transactions'] == sum(row['transactions'] for row in result['phases'].values()), totals
+        assert totals['transactions'] == initial_history + sum(row['transactions'] for row in result['phases'].values()), totals
         self.docker('restart', self.pg, timeout=60)
         wait_for(lambda: self.sql('select 1') == '1')
         assert json.loads(self.sql(totals_sql)) == totals

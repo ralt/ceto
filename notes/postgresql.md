@@ -11,6 +11,67 @@ remote drain after each phase. The measured transaction rate and the rate
 including that drain are recorded separately so unfinished upload work cannot
 be mistaken for sustainable throughput.
 
+## Read regression with normal BlueStore caching
+
+The read regression passed 20 measured batches and both SQL integrity/restart
+cases. BlueStore RAM caching stays enabled in the main result. A hit above Ceto
+is valid; counters record how much IO reaches each layer rather than forcing
+all RBD reads through Ceto. The separate backend-forcing control is engineering
+evidence, not the representative application benchmark.
+
+The existing 157 MiB databases were resumed in their original private VM and
+cache paths. The two paths have prior update history and different physical IO;
+these are workload comparisons, not identical block traces. PostgreSQL uses
+4 MiB shared buffers and a 128 MiB memory limit. BlueStore's memory target is
+512 MiB per OSD; Ceto has 64 MiB payload cache, 128 mapping entries, queue eight,
+one write worker, two upload workers and zero coalescing delay. The guest still
+has 12 vCPUs and 8 GiB RAM. No host stress suite, native build or competing test VM ran during timing.
+
+Every batch has 200 seeded range-aggregate queries. Broad cold/warm phases span
+the larger database. Hot batches use eight regions after two primes. The guest
+OS page cache is dropped before each hot batch; BlueStore's cache is retained.
+Three idle repetitions stop Ceto uploads after draining. Five active repetitions
+run beside one SQL writer targeting 25 transactions/s for 60 seconds. Both
+writers actually completed 1,527 transactions, all included in history checks.
+
+| Workload | Local OSD queries/s | Ceto queries/s |
+| --- | ---: | ---: |
+| Broad ranges, cold | 456 | 26 |
+| Broad ranges, warm | 820 | 59 |
+| Cached hot set, idle (three repeats) | 1,503–1,837 | 1,545–1,827 |
+| Cached hot set, active writer (five repeats) | 1,785–1,883 | 1,364–1,447 |
+
+Cached idle throughput remains in the range of the previous approximately 1,543
+queries/s reference. There is no obvious idle cache-hit regression. The active
+writer/ uploader reduces Ceto read throughput, so idle results must not describe
+all concurrent workloads. The broad workload still has expensive remote misses.
+Short sequential samples do not establish an exact before/after speedup.
+
+Ceto idle p95 was 0.920–0.987 ms; active p95 was 1.017–1.287 ms. Every measured
+batch had at least 2,208 PostgreSQL blocks read and positive kernel RBD reads.
+Idle Ceto batches made zero GETs and PUTs, while serving a total 3,276,800 bytes
+through its frontend. The active measurement windows dispatched 149 GETs and
+73 PUTs; every one recorded PUTs. Provider and active IO counters also include
+background work, and cannot be interpreted as query-only cache-miss counts.
+Ceto frontend bytes and RBD bytes are different populations (metadata, replication
+and read amplification differ); do not turn their ratio into a cache-offload
+percentage. Cached Ceto CPU was 8–9% busy while idle and 38–41% with the writer,
+with at least 36% guest CPU idle. CPU sampling windows are short.
+
+Main receipt:
+`artifacts/integration/3945f7d2ce8448cb83033cd5363d554c/share/.diagnostics/bc45af17e29141dd88f17bb86aeab101/reports/report.json`.
+Compact summary: `artifacts/validation/read-regression-20261208.json`.
+
+The separate control used Ceph's admin `flush_store_cache` before hot batches,
+plus the guest page-cache drop. In the checked Ceph source this calls
+`BlueStore::flush_cache`, trimming its onode and buffer caches. All ten Ceto
+read batches and SQL/restart checks passed, with positive Ceto frontend bytes.
+Receipt:
+`artifacts/integration/3945f7d2ce8448cb83033cd5363d554c/share/.diagnostics/e7c9cc3d6e11492697c27502c32b865c/reports/report.json`.
+These forced-backend numbers are not used in the public reference. Earlier
+normal-cache measurements demonstrated that a legitimate BlueStore RAM hit can
+produce RBD reads with zero Ceto read bytes; this is expected behavior.
+
 ## Write concurrency and metadata buffering
 
 The first sweep used the original 22 MiB, one-branch database. More clients did

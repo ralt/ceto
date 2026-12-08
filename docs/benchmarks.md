@@ -70,32 +70,45 @@ active data benefits from the local cache.
 
 ### SQL read queries
 
-A separate read reference runs 200 seeded range-aggregate queries with the same database
-and cache budgets. Both paths record PostgreSQL buffer misses and kernel RBD
-reads. The cached case uses a smaller eight-region hot set, repeats those queries,
-then drops the guest OS page cache before timing. Throughput below is queries
-per second.
+The read reference keeps **BlueStore's RAM cache enabled**. Reads satisfied there
+retain Ceph's usual fast path. Ceto records any remaining block IO; a read that
+does not reach it is a valid cache hit in the consumer.
 
-| Read workload | Local OSDs | Ceto |
+Each batch runs 200 seeded range-aggregate queries. Broad ranges span the
+157 MiB database. The cached case uses eight regions, with three idle repetitions
+and five alongside a SQL writer targeting 25 transactions/s. The guest OS page
+cache is dropped before hot batches to exercise RBD; BlueStore caching remains
+in place. Both modes pass PostgreSQL balance/history and restart checks.
+
+| Read workload | Local OSD queries/s | Ceto queries/s |
 | --- | ---: | ---: |
-| Broad ranges, cold | 242 | 22 |
-| Broad ranges, warm | 690 | 35 |
-| Cached hot set | 1,270 | 1,543 |
+| Broad ranges, cold | 456 | 26 |
+| Broad ranges, warm | 820 | 59 |
+| Cached hot set, idle | 1,503–1,837 | 1,545–1,827 |
+| Cached hot set, active writer | 1,785–1,883 | 1,364–1,447 |
 
-The broad workload fetches data beyond the local cache and has much longer
-latency tails. The cached hot-set measurement made no object-storage requests;
-PostgreSQL and RBD counters confirmed block reads in both modes. Its Ceto p95
-query latency was 0.9 ms. These short samples perform different physical IO and
-do not establish a general performance advantage for either local path.
+Ranges include every repeated batch. The cached idle Ceto batches made no
+object-storage requests, and their p95 query latency was 0.92–0.99 ms. With the
+writer and uploads active, Ceto p95 was 1.02–1.29 ms. PostgreSQL and RBD counters
+confirmed block reads in every batch. Cached read samples retained at least 36%
+guest CPU idle time.
+
+These results show how a small hot set can stay close to local-disk performance,
+while background writes and uploads still have a cost. Broader reads that fetch
+remote objects have much longer latency tails. The paths perform different
+physical IO; short single-host samples do not establish a general advantage or
+fixed slowdown ratio.
 
 ### Reference configuration
 
 - One KVM guest with **12 vCPUs and 8 GiB RAM**, on an AMD Ryzen 7 7840U host
   with 8 physical cores and 16 hardware threads.
-- Ceph 19.2.3, three 8 GiB BlueStore OSD disks, replicated RBD with three copies.
+- Ceph 19.2.3, three 8 GiB BlueStore OSD disks, replicated RBD with three copies
+  and a 512 MiB memory target per OSD.
 - **64 MiB payload cache per Ceto OSD**, separate bounded metadata caches,
   1 MiB remote objects and two upload workers per OSD. Write measurements
   used a 512-entry mapping buffer, one write worker and an eight-request queue.
+  Read measurements used the default 128 mapping entries and no upload batching.
 - PostgreSQL 16, 4 MiB shared buffers, a 128 MiB container memory limit, Zipf locality. Write phases used four/eight
   clients; the separate read reference used one. Fsync, synchronous commit, full-page writes and
   data checksums were enabled.

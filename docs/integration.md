@@ -195,3 +195,27 @@ the one-client full-account reference; compare matching configurations and SQL
 client counts. Reconfiguration stops PostgreSQL, unmaps RBD and stops Ceph before
 replacing the ublk frontends. It resumes the original private cache identity,
 never a copied cache. Profiles run separately from timed phases.
+
+## Read regression
+
+```sh
+./scripts/benchmark.sh --read-regression
+```
+
+This creates a private VM and compares direct and Ceto-backed Ceph OSDs using
+one PostgreSQL read client, the 157 MiB database and 64 MiB Ceto payload caches.
+It repeats the existing 200-query range workload across the larger database,
+then primes an eight-region hot set. Three idle and five concurrent-writer
+batches each drop the guest OS page cache before timing. Every measured batch
+must show PostgreSQL buffer misses and kernel RBD reads; Ceto batches must also
+record frontend read bytes. BlueStore RAM caching stays enabled: a read it
+satisfies without Ceto IO is a valid result. Priming passes may correctly remain
+in the guest page cache. Add `--force-backend` only for a separate control that
+clears BlueStore caches before hot batches and requires positive Ceto read bytes.
+
+Idle Ceto batches run with uploads stopped and must make zero provider requests.
+A separate one-client SQL writer runs for 60 seconds at a target 25 transactions
+per second during the active measurements. The writer must remain alive through
+each active batch, and provider PUTs must overlap the active read measurements
+as a group. Active IO counters include both readers and the background writer.
+Writer transactions are included in balance/history and database-restart checks.

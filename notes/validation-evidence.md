@@ -251,3 +251,33 @@ was freed, leaving about 1 GiB of artifacts. Compact reports, source hashes and
 logs remain; those old fixtures can no longer resume. Receipt:
 `artifacts/validation/cleanup-write-20261208.json`. The fixture for the failed
 coalescing-test macro assertion was retained.
+
+## Read regression with consumer caching retained
+
+The main run keeps BlueStore RAM caching enabled, as requested. All 20 measured
+200-query batches and both SQL consistency/restart cases passed, with actual
+PostgreSQL buffer reads and kernel RBD reads. Idle Ceto batches dispatched no
+provider requests. Active batches overlapped 73 PUTs from a bounded SQL writer
+(target 25 TPS); both modes completed 1,527 writer transactions. The test records
+Ceto frontend bytes without requiring every RBD read to reach Ceto. The optional
+backend control clears BlueStore caches and adds that requirement separately.
+
+Main receipt: `artifacts/integration/3945f7d2ce8448cb83033cd5363d554c/share/.diagnostics/bc45af17e29141dd88f17bb86aeab101/reports/report.json`.
+The separate Ceto backend control passed ten measured batches and its SQL/restart
+case: diagnostic `e7c9cc3d6e11492697c27502c32b865c` in the same fixture.
+The compact normal-cache summary is `artifacts/validation/read-regression-20261208.json`.
+
+A previous control attempt failed during native ublk publication with errno -11,
+before Ceto read timing began. Its service log reports `wait cqe: Resource
+temporarily unavailable`. A VM restart/retry passed; the startup issue is not
+resolved by this read test. Failed evidence is retained under diagnostic
+`5ea303aab3914beeb782ac9404aabb9a`. The pinned control library uses a CQE peek
+after submit-and-wait; this is a lead to investigate, not an established cause.
+The test harness now preserves startup errors instead of masking them with a
+broken stdin pipe during cleanup. Earlier harness assertions around priming and
+legitimate BlueStore cache hits are preserved with their source snapshots too.
+
+The duplicate host image bundles were removed after the run, reclaiming about
+2.45 GiB. The original VM disk, required base image, cache paths and failed
+startup/assertion evidence remain intact for investigation. Cleanup receipt:
+`artifacts/validation/cleanup-read-20261208.json`.
