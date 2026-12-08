@@ -13,6 +13,7 @@ import vm
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--write-sweep',action='store_true',help='Compare bounded writers, queues, uploads and SQL clients at scale 1')
     parser.add_argument('--duration', type=int, default=10)
     parser.add_argument('--scales', type=int, nargs='+', default=[1, 10])
     parser.add_argument('--catalog-cache-bytes', type=int, default=1048576)
@@ -22,9 +23,13 @@ def main():
     assert 0 <= args.catalog_cache_bytes <= 16777216
     directory = vm.boot(vcpus=args.vcpus)
     manifest = json.loads((directory / 'vm.json').read_text())
-    command = 'python3 /share/.source/scripts/integration/benchmark.py --run-id ' + manifest['run-id']
-    command += ' --duration ' + str(args.duration) + ' --scales ' + ' '.join(map(str, args.scales))
-    command += ' --catalog-cache-bytes ' + str(args.catalog_cache_bytes)
+    script = 'write-benchmark.py' if args.write_sweep else 'benchmark.py'
+    command = 'python3 /share/.source/scripts/integration/'+script+' --run-id ' + manifest['run-id']
+    command += ' --duration ' + str(args.duration)
+    if not args.write_sweep:
+        command += ' --scales ' + ' '.join(map(str,args.scales))
+        command += ' --catalog-cache-bytes ' + str(args.catalog_cache_bytes)
+    else: assert 10<=args.duration<=60
     with (directory / 'host-vmstat.log').open('w') as stream:
         host_monitor = subprocess.Popen(['vmstat', '-w', '-t', '1'], stdout=stream, stderr=subprocess.STDOUT)
     remote_directory = None

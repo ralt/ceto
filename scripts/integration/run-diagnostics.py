@@ -13,16 +13,23 @@ import vm
 
 p=argparse.ArgumentParser()
 p.add_argument('fixture',type=Path)
+p.add_argument('--write-sweep',action='store_true')
+p.add_argument('--focused-upload',action='store_true')
+p.add_argument('--duration',type=int,default=20)
+p.add_argument('--write-scale',type=int,default=1)
+p.add_argument('--hot-accounts',type=int)
 p.add_argument('--transactions',type=int,default=200)
 p.add_argument('--write-transactions',type=int,default=1000)
 p.add_argument('--component-only',action='store_true',help='Measure only local file/cache persistence, leaving the clusters stopped')
 a=p.parse_args()
+assert not a.focused_upload or a.write_sweep, '--focused-upload requires --write-sweep'
 assert 20<=a.transactions<=200 and 200<=a.write_transactions<=2000
 fixture=a.fixture.resolve()
 old=json.loads((fixture/'reports/report.json').read_text())
-assert old['passed'] and len(old['cases'])==4 and old['frontend']=='ublk'
+assert old['passed'] and old['frontend']=='ublk'
+assert a.write_sweep or len(old['cases'])==4
 assert old.get('storage-format')==2, 'Use a fresh direct-block-cache fixture; no legacy format support'
-assert all(any(c['mode']==mode and c['scale']==10 for c in old['cases']) for mode in ('direct','ceto'))
+assert a.write_sweep or all(any(c['mode']==mode and c['scale']==10 for c in old['cases']) for mode in ('direct','ceto'))
 identifier=uuid.uuid4().hex
 directory=fixture/'share/.diagnostics'/identifier
 source=directory/'.source'
@@ -32,9 +39,19 @@ assert manifest['run-id']==old['run-id'] and old['machine-id']
 hashes={str(f.relative_to(source)):hashlib.sha256(f.read_bytes()).hexdigest() for f in source.rglob('*') if f.is_file() and '.qlot' not in f.parts}
 (directory/'sources.json').write_text(json.dumps(dict(head=vm.output(['git','rev-parse','HEAD']),hashes=hashes),indent=2)+'\n')
 guest_source='/share/.diagnostics/'+identifier+'/.source'
-command='CETO_LAB_SOURCE='+guest_source+' python3 '+guest_source+'/scripts/integration/diagnose.py'
-command+=' --run-id '+old['run-id']+' --attempt '+old['attempt']+' --diagnostic '+identifier+' --transactions '+str(a.transactions)+' --write-transactions '+str(a.write_transactions)
-if a.component_only:command+=' --component-only'
+script='write-benchmark.py' if a.write_sweep else 'diagnose.py'
+command='CETO_LAB_SOURCE='+guest_source+' python3 '+guest_source+'/scripts/integration/'+script
+command+=' --run-id '+old['run-id']+' --attempt '+old['attempt']+' --diagnostic '+identifier
+if a.write_sweep:
+    assert 10<=a.duration<=60 and 1<=a.write_scale<=10
+    command+=' --duration '+str(a.duration)+' --scale '+str(a.write_scale)
+    if a.focused_upload:command+=' --focused-upload'
+    if a.hot_accounts is not None:
+        assert 1<=a.hot_accounts<=a.write_scale*100000
+        command+=' --hot-accounts '+str(a.hot_accounts)
+else:
+    command+=' --transactions '+str(a.transactions)+' --write-transactions '+str(a.write_transactions)
+    if a.component_only:command+=' --component-only'
 print('Diagnostic snapshot: '+str(directory),flush=True)
 vm.resume(fixture)
 with (directory/'host-vmstat.log').open('w') as stream:

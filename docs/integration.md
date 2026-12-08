@@ -167,3 +167,31 @@ migration. Source hashes are recorded. The retained databases receive additional
 transactions, so repeated diagnostics are not bit-identical replay.
 See [public benchmark guidance](benchmarks.md) for workload expectations and
 [engineering notes](../notes/postgresql.md) for measurements and investigation.
+
+## Write concurrency experiments
+
+Run a local sweep of bounded write workers, queue depth, mapping-cache entries,
+upload workers and PostgreSQL clients:
+
+```sh
+./scripts/benchmark.sh --write-sweep --duration 20
+```
+
+This uses the original one-branch, 22 MiB database and verifies SQL balances,
+history and restart recovery. Its shared SQL rows can limit application
+concurrency. To compare a larger database with ten branches and an explicitly
+bounded hot account set, reuse the exact retained private VM (replace the path
+with the fixture printed by the first command):
+
+```sh
+./scripts/diagnose-postgresql.sh artifacts/integration/FIXTURE_ID \
+  --write-sweep --write-scale 10 --hot-accounts 100000 --duration 20
+```
+
+Add `--focused-upload` to compare immediate uploads and fixed 100/250 ms
+coalescing windows with four/eight SQL clients. Every phase records both timed
+TPS and TPS including its final upload drain. These are separate workloads from
+the one-client full-account reference; compare matching configurations and SQL
+client counts. Reconfiguration stops PostgreSQL, unmaps RBD and stops Ceph before
+replacing the ublk frontends. It resumes the original private cache identity,
+never a copied cache. Profiles run separately from timed phases.

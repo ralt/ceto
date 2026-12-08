@@ -114,10 +114,11 @@ class Service:
 
 
 class Lab:
-    def __init__(self, run_id, duration, scales, catalog_bytes):
+    def __init__(self, run_id, duration, scales, catalog_bytes, *, attempt=None):
         guard(run_id)
         self.run_id = run_id
-        self.attempt = uuid.uuid4().hex
+        self.attempt = attempt or uuid.uuid4().hex
+        assert re.fullmatch("[a-f0-9]{32}", self.attempt)
         self.root = Path('/state/results') / self.attempt
         self.root.mkdir(parents=True)
         self.images = json.loads(Path('/share/images.json').read_text())
@@ -294,14 +295,14 @@ class Lab:
     def snapshot(self):
         return self.service.state() if self.service else {}
 
-    def phase(self, case, scale, phase):
+    def phase(self, case, scale, phase, clients=1, accounts=None):
         self.sql("select pg_stat_reset();")
         before = self.snapshot()
         cpu_before = cpu_snapshot()
         started = time.monotonic()
-        text = self.docker('exec', self.pg, 'pgbench', '-U', 'postgres', '-T', str(self.duration), '-c', '1', '-j', '1',
+        text = self.docker('exec', self.pg, 'pgbench', '-U', 'postgres', '-T', str(self.duration), '-c', str(clients), '-j', str(min(clients,4)),
             '-n', '-M', 'prepared', '--random-seed=42', '-r', '-l', '--log-prefix=/tmp/ceto-' + phase,
-            '-D', 'accounts=' + str(100000 * scale), '-D', 'branches=' + str(scale), '-D', 'tellers=' + str(10 * scale),
+            '-D', 'accounts=' + str(accounts or 100000 * scale), '-D', 'branches=' + str(scale), '-D', 'tellers=' + str(10 * scale),
             '-f', '/tmp/tpcb.sql', 'postgres', timeout=self.duration + 120)
         elapsed = time.monotonic() - started
         (case / (phase + '.txt')).write_text(text + '\n')
@@ -314,7 +315,7 @@ class Lab:
         assert len(latencies) == transactions
         percentile = lambda q: latencies[min(len(latencies) - 1, int((len(latencies) - 1) * q))]
         io = json.loads(self.sql("select json_build_object('blocks_read',blks_read,'buffer_hits',blks_hit,'commits',xact_commit) from pg_stat_database where datname='postgres'"))
-        result = {'transactions': transactions, 'tps': tps, 'wall-seconds': elapsed,
+        result = {'clients': clients, 'transactions': transactions, 'tps': tps, 'wall-seconds': elapsed,
                   'latency-ms': {'p50': percentile(.50), 'p95': percentile(.95), 'p99': percentile(.99)},
                   'database-io': io, 'ceto-before': before, 'ceto-after': self.snapshot(),
                   'cpu-usage': cpu_interval(cpu_before, cpu_snapshot())}
@@ -428,7 +429,7 @@ class Lab:
         if self.service:
             self.service.stop()
 
-    def execute(self, modes):
+    def execute(self, modes, restore=None):
         monitor_log = (self.root / 'guest-vmstat.log').open('w')
         monitor = subprocess.Popen(['vmstat', '-w', '-t', '1'], stdout=monitor_log, stderr=subprocess.STDOUT)
         try:
@@ -437,7 +438,8 @@ class Lab:
             if existing.returncode:
                 self.docker('load', '-i', '/share/images.tar', timeout=300)
             for mode in modes:
-                self.begin_mode(mode)
+                if restore: restore(mode)
+                else: self.begin_mode(mode)
                 for scale in self.scales:
                     self.case(scale)
                 self.end_mode()
